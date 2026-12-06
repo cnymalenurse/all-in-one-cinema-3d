@@ -1,0 +1,5 @@
+# Versions every "pip install" of All In One Cinema 3D Deluxe must respect (installer, Repair and the program).
+# transformers 4.x (depth models, Whisper) needs huggingface_hub below 1.0; a newer
+# diffusers asks for huggingface_hub 1.x+ and broke the install - pip now picks a diffusers that fits.
+huggingface_hub>=0.34,<1.0
+transformers>=4.50,<5

@@ -1,0 +1,21 @@
+venv/
+python/
+ffmpeg/
+tools/
+temp/
+logs/
+3D Movies/
+__pycache__/
+*.pyc
+*.zip
+*.pth
+*.pt
+*.safetensors
+settings/*
+!settings/README.txt
+models/*
+!models/README.txt
+video_colorizer/.venv/
+video_colorizer/runtime/
+video_colorizer/.aivc-install-id
+Learned Information File.json

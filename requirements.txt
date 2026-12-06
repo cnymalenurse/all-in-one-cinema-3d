@@ -1,0 +1,13 @@
+# torch is installed separately by the installer (CUDA build for NVIDIA, DirectML for AMD)
+numpy>=1.24,<3
+transformers>=4.50,<5   # 4.50+ includes Apple Depth Pro
+huggingface_hub>=0.24
+safetensors>=0.4
+sentencepiece
+protobuf
+pillow>=10
+customtkinter>=5.2
+tkinterdnd2>=0.4
+onnx>=1.16              # lets the colorizer make a batch-capable copy of its model (faster)
+opencv-python-headless>=4.8   # face detection (YuNet) for face restoration
+psutil>=5.9              # ⚡ power plan: Above-normal priority during a job

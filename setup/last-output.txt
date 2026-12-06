@@ -1,0 +1,13 @@
+[OK]   PyTorch - torch 2.14.1+cu126, CUDA yes
+[OK]   Graphics card - RTX 4070 Laptop GPU 8 GB · CUDA
+[OK]   Libraries - transformers 4.57.6
+[OK]   ffmpeg - encoders: hevc_nvenc, h264_nvenc, hevc_qsv, libx265, libx264
+[OK]   Depth models - 20 of 20 downloaded: Fast (Depth Anything V2 Small), Balanced (Depth Anything V2 Base), Best (Depth Anything V2 Large), Distill-Any-Depth Large, Depth Anything V1 Large, MiDaS 3.1 BEiT-Large 512, MiDaS 3.0 DPT-Large, MiDaS DPT-Hybrid, ZoeDepth (NYU+KITTI), Apple Depth Pro, Video Depth Anything Small (temporal, steady), Depth Anything 3 Mono Large (newest, sharp), Distill-Any-Depth Small, Depth Anything V1 Small, Depth Anything V1 Base, MiDaS 3.1 SwinV2-Large 384, MiDaS 3.1 BEiT-Base 384, DA V2 Metric Indoor Small, DA V2 Metric Outdoor Small, GLPN (KITTI outdoor)
+[OK]   Colorizer (ONNX Runtime) - onnxruntime 1.26.0 (Tensorrt, CUDA, CPU)
+[OK]   Colorization model - 🤖 Claude Colorizer AI (most realistic), DDColor-L (large, most photo-realistic), DDColor Tiny (recommended), DDColor Artistic (large, richer colours), DeOldify Artistic (classic, warm), DeOldify Stable (calm, fewer glitches)
+[OK]   CUDA - every AI engine - PyTorch, ONNX Runtime and Whisper all run on CUDA
+[OK]   CUDA - colour models - 3 colour model(s) load on CUDA
+[OK]   Restore / upscale models - Real-ESRGAN general, weak-denoise and AnimeVideo v3
+[OK]   RIFE frame interpolation - RIFE AI frame interpolation ready
+[OK]   Face restoration - GFPGAN v1.4 + YuNet face detector
+[OK]   Frame rate preserved - original frame rate kept (23.976 = 24000/1001)
