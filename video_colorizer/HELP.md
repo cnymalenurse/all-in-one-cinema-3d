@@ -121,6 +121,8 @@ The live window during processing shows sampled processed frames, not every fram
 
 A short preview usually covers the beginning of the selected job, not every difficult scene. Inspect dark interiors, faces, movement and cuts in the finished video too.
 
+After processing, **Before / After and Processing Diagnostics** compares matching still frames. Choose **Side by side** or **Before / after wipe**. In wipe mode, drag the divider on the picture or move its slider: the original is on the left and the colorized frame is on the right. Use the separate time slider and **Show frame** to inspect another moment. If either video cannot be read or their frame shapes differ, use side-by-side or the player buttons instead. The wipe is a still-image comparison, not synchronized video playback; it does not change the saved video.
+
 <!-- topic:output|Preview and output|Formats, file size and saving||codec h264 hevc mp4v ffv1 mp4 mkv subtitles vfr -->
 # Formats, file size and saving
 Choose a supported container and codec in the processing choices.

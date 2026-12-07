@@ -1,7 +1,7 @@
 # All In One Cinema 3D Deluxe - Copyright (c) 2026 Michael Curkendall. All rights reserved. Free of charge - never to be sold. See LICENSE.md.
 """🌙 Overnight queue + recipes.
 
-A *recipe* is a saved chain of steps (Restore -> Colorize -> Upscale -> 3D, any subset) together
+A *recipe* is a saved chain of steps (Restore -> Upscale -> Colorize -> 3D, any subset) together
 with the settings each tab had when the recipe was saved. The queue runs many movies, each with
 its own recipe, one after another; each step feeds the next and in-between files are deleted
 once the next step succeeded. When everything is done it can sleep / shut down the PC and send
@@ -12,7 +12,7 @@ import subprocess
 import sys
 import urllib.request
 
-STEP_ORDER = ["restore", "color", "upscale", "audio", "3d"]
+STEP_ORDER = ["restore", "upscale", "color", "audio", "3d"]
 STEP_NAMES = {"restore": "🧹 Restore", "color": "🎨 Colorize", "upscale": "⬆ Upscale", "audio": "🔊 Audio",
               "3d": "🎬 3D"}
 AFTER = ["Do nothing", "Sleep the PC", "Shut down the PC"]

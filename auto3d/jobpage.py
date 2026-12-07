@@ -402,6 +402,7 @@ class JobPage(ctk.CTkFrame):
     START = "Start"
     DONE_LABEL = "Finished"
     SUFFIX = "Processed"
+    STEP = ""                 # 🏷 step tab ('restore', 'upscale', ...): its letter is added to the title
     PREVIEW_TITLE = "Before / after preview"
     NEXT_OPTIONS = ("3d",)
     MAX_GB = MAX_SIZE_GB
@@ -926,6 +927,45 @@ class JobPage(ctk.CTkFrame):
 
     # ---------------------------------------------------------- queue
     def add_paths(self, paths):
+        if getattr(self, "_adding_paths", False):     # a folder's videos: the outer call asks once
+            return self._add_paths_now(paths)
+        before = len(self.rows)
+        self._adding_paths = True
+        try:
+            self._add_paths_now(paths)
+        finally:
+            self._adding_paths = False
+        if len(self.rows) > before:                    # 📁 new videos: ask where the finished ones go
+            self._save_confirmed = False
+            videos = [r.path for r in self.rows[before:]]
+            self.after(150, lambda: self.ask_save_folder(videos))
+
+    def ask_save_folder(self, videos=None):
+        """📁 Popup: where should the finished video(s) be saved? Shown once per add, before any processing."""
+        if getattr(self, "_asking_save", False) or not self.winfo_exists():
+            return
+        videos = videos or [r.path for r in self.rows if not row_done(r)] or [r.path for r in self.rows]
+        if not videos:
+            return
+        from . import save_prompt
+        from .engines import LETTERS
+        self._asking_save = True
+        try:
+            folder = save_prompt.ask(self, save_prompt.TAB_NAMES.get(self.KEY, self.ADD_TITLE),
+                                     self.out_dir.get(), videos,
+                                     LETTERS.get(self.STEP, "") if self.STEP else f"({self.SUFFIX})")
+        finally:
+            self._asking_save = False
+        self.out_dir.set(folder)
+        self.app.settings_extra[self.KEY + "_output_dir"] = folder
+        self._save_confirmed = True
+        self.log("📁 Finished videos will be saved to: " + (folder or "the same folder as each original video"))
+
+    def _confirm_save_folder(self):
+        if self.rows and not getattr(self, "_save_confirmed", True):
+            self.ask_save_folder()
+
+    def _add_paths_now(self, paths):
         existing = {r.path for r in self.rows}
         added = []
         for p in paths:
@@ -980,6 +1020,9 @@ class JobPage(ctk.CTkFrame):
     def out_path(self, src, fmt):
         base = os.path.splitext(os.path.basename(src))[0]
         folder = self.out_dir.get().strip() or os.path.dirname(src)
+        if self.STEP:
+            from .engines import step_name
+            return os.path.join(folder, f"{step_name(base, self.STEP)}.{fmt}")
         return os.path.join(folder, f"{base} ({self.SUFFIX}).{fmt}")
 
     # ---------------------------------------------------------- run
@@ -994,10 +1037,12 @@ class JobPage(ctk.CTkFrame):
     def quick_test(self):
         """Run the normal Start flow, but only on 30 s from the middle of each video."""
         self.test_mode = True
+        self._confirm_save_folder()
         self.start()
 
     def start_full(self):
         self.test_mode = False
+        self._confirm_save_folder()
         try:                                             # 🩺 Before you start - only shown when something is wrong
             from .preflight import ask, checks
             paths = [r.path for r in self.rows if not row_done(r)]
@@ -1205,6 +1250,14 @@ class JobPage(ctk.CTkFrame):
                     cleanup(clip)
         self.msgs.put(("done", (finals, self.next_options(s) if finals else [], failed)))
 
+    def _job_timer(self):
+        """⏱ this tab's time-left / FPS estimator and its progress window."""
+        if getattr(self, "_timer", None) is None:
+            from .job_timer import JobTimer
+            name = self.DONE_LABEL.replace(" finished!", "").replace("!", "")
+            self._timer = JobTimer(self, name or self.KEY.title(), self.ACCENT)
+        return self._timer
+
     def _learn(self, row, s, seconds, ok, out, components=()):
         """🧠 Teach this tab's learning engine (tab_learn.py) - and back up what was learned."""
         from . import tab_learning_sync
@@ -1228,6 +1281,7 @@ class JobPage(ctk.CTkFrame):
                     self.stats["speed"].configure(text="–")
                     self.stats["frames"].configure(text="–")
                     self.stats["eta"].configure(text="–")
+                    self._job_timer().start_movie(self.ops.movie, getattr(self, "_t_start", None))
                 elif kind == "progress" and "preview" in d:
                     self._live(*d["preview"], d.get("preview_frame"))
                 elif kind == "progress":
@@ -1236,10 +1290,14 @@ class JobPage(ctk.CTkFrame):
                         self.stats["speed"].configure(text="–")
                         self.stats["frames"].configure(text="–")
                         self.stats["eta"].configure(text="–")
-                    self.ops.update(d.get("stage", ""), d.get("fraction", 0), d.get("eta"),
+                    timer = self._job_timer()
+                    est = timer.progress(d)       # ⏱ estimated for steps without fps / eta
+                    self.ops.update(d.get("stage", ""), d.get("fraction", 0), est["eta"],
                                     activity=d.get("activity", ""), next_stage=d.get("next_stage"))
-                    if "eta" in d and "fps" not in d and d.get("eta") is not None:   # ⏱ check & repair, final step
-                        self.stats["eta"].configure(text=fmt_time(d.get("eta")))
+                    from .job_timer import apply_labels
+                    apply_labels(self.stats, est)
+                    if timer.win is not None and timer.win.alive():
+                        timer.win.update(est, self.ops.total_time.cget("text"))
                     fr = max(0.0, min(1.0, d.get("fraction", 0)))
                     hook = getattr(self, "progress_hook", None)     # ▶ automatic process: its progress box
                     if hook:
@@ -1255,11 +1313,6 @@ class JobPage(ctk.CTkFrame):
                     self.bar.set(fr)
                     self.stage.configure(text=d.get("stage", ""))
                     self.pct.configure(text=f"{fr:.1%}")
-                    if "fps" in d:
-                        self.stats["speed"].configure(text=f"{d['fps']:.1f} fps")
-                        self.stats["eta"].configure(text=fmt_time(d.get("eta")))
-                        if "frame" in d and "total" in d:
-                            self.stats["frames"].configure(text=f"{d['frame']:,} / {d['total']:,}")
                 elif kind == "row":
                     r, t, c = d
                     if r.winfo_exists():
@@ -1296,6 +1349,7 @@ class JobPage(ctk.CTkFrame):
                     self.pv_btn.configure(state="normal", text="👁  Preview")
                     self.log("Live preview: " + d.splitlines()[-1])
                 elif kind == "done":
+                    self._job_timer().finish()
                     self._busy(False)
                     if hasattr(self.app, "restore_freeup"):    # ⚡ your own power plan back
                         self.after(300, self.app.restore_freeup)

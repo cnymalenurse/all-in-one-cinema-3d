@@ -59,9 +59,9 @@ SETTINGS_DIR = FOLDERS["settings"]
 TAB_COLORS = {"allinone": "#ec4899", "restore": "#10b981", "color": "#f59e0b", "upscale": "#06b6d4",
               "audio": "#a855f7", "3d": "#7c5cff", "help": "#0ea5e9"}
 # Tab order = the natural workflow: everything at once, or step by step
-# Restore (clean the original) -> Colorize -> Upscale (enlarge the clean picture) -> 3D (last, on the final video)
-PAGE_LABELS = {"allinone": "✨  All-in-One", "restore": "Step 1 · 🧹 Restore", "color": "Step 2 · 🎨 Colorize",
-               "upscale": "Step 3 · ⬆ Upscale", "audio": "Step 4 · 🔊 Audio", "3d": "Step 5 · 🎬 3D",
+# Restore (clean the original) -> Upscale (enlarge, sharper picture) -> Colorize -> 3D (last, on the final video)
+PAGE_LABELS = {"allinone": "✨  All-in-One", "restore": "Step 1 · 🧹 Restore", "upscale": "Step 2 · ⬆ Upscale",
+               "color": "Step 3 · 🎨 Colorize", "audio": "Step 4 · 🔊 Audio", "3d": "Step 5 · 🎬 3D",
                "help": "❓ Help me"}
 # second line of each tab button: what that step does
 TAB_HINTS = {"allinone": "every step in one go", "restore": "clean dust, scratches & noise",
@@ -70,7 +70,7 @@ TAB_HINTS = {"allinone": "every step in one go", "restore": "clean dust, scratch
              "help": "search how to do anything"}
 BACKUP_EVERY_MS = 10 * 60 * 1000           # 💾 automatic learning backup
 FT_CHECK_MS = 60 * 1000                    # 🌙 overnight fine-tuning: is it time?
-TAB_ROWS = [["allinone", "restore", "color"], ["upscale", "audio", "3d"]]     # two rows, read left to right
+TAB_ROWS = [["allinone", "restore", "upscale"], ["color", "audio", "3d"]]     # two rows, read left to right
 # recommended file size per tab when no video is analysed yet (every tab saves 1.5-15 GB; when a video is added, 🔍 Smart analysis fine-tunes it
 # for that video's resolution and running time):
 #   Restore 4 GB / Colorize 4 GB - same resolution as the (mostly SD / 720p) source, 4 GB keeps grain and detail
@@ -138,10 +138,10 @@ def number_steps(container, accent):
 # the workflow, in the order a film is best processed
 WORKFLOW = [("restore", "①", "🧹 Restore", "#10b981",
              "Start here with old or damaged films: removes dust, scratches, flicker, noise and camera shake."),
-            ("color", "②", "🎨 Colorize", "#f59e0b",
-             "Adds natural colour to black & white films. Works best on a restored copy from step ①."),
-            ("upscale", "③", "⬆ Upscale", "#06b6d4",
-             "Enlarges the clean picture to 1080p / 2K / 4K and can make motion smoother (frame rate)."),
+            ("upscale", "②", "⬆ Upscale", "#06b6d4",
+             "Enlarges the clean picture to 1080p / 2K / 4K - sharper - and can make motion smoother (frame rate)."),
+            ("color", "③", "🎨 Colorize", "#f59e0b",
+             "Adds natural colour to black & white films. Works best on the restored, sharper copy from ① and ②."),
             ("audio", "④", "🔊 Audio", "#a855f7",
              "Cleans up the soundtrack (hum, hiss, clicks) and can upmix it to 5.1 / 7.1 surround."),
             ("3d", "⑤", "🎬 3D", "#7c5cff",
@@ -149,7 +149,7 @@ WORKFLOW = [("restore", "①", "🧹 Restore", "#10b981",
 
 
 class WorkflowStrip(ctk.CTkFrame):
-    """'You are here' bar at the top of every tab: ① Restore → ② Colorize → ③ Upscale → ④ 3D."""
+    """'You are here' bar at the top of every tab: ① Restore → ② Upscale → ③ Colorize → ④ Audio → ⑤ 3D."""
 
     def __init__(self, master, app, current):
         super().__init__(master, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
@@ -165,8 +165,9 @@ class WorkflowStrip(ctk.CTkFrame):
             if i < len(WORKFLOW) - 1:
                 ctk.CTkLabel(row, text="→", text_color=MUTED, width=14).pack(side="left")
         if current == "allinone":
-            text = ("✨ All-in-One runs ① Restore → ② Colorize → ③ Upscale for you in one go "
-                    "(and can restore the sound too). When it's finished, make the 3D version in ⑤.")
+            text = ("✨ All-in-One runs Restore, Upscale and Colorize for you in one go - colour is added before "
+                    "the picture is enlarged, which is much faster (and it can restore the sound too). "
+                    "When it's finished, make the 3D version in ⑤.")
         else:
             i = [w[0] for w in WORKFLOW].index(current)
             text = WORKFLOW[i][4]
@@ -550,6 +551,17 @@ class App(_Base):
                     if isinstance(ex.get(k), dict):
                         ex[k]["target_size_gb"] = gb
             ex["sizes_v4"] = True
+        if not ex.get("faces_on_v5"):       # 😊 face restoration is now on by default - set once
+            for key in ("restore", "upscale"):
+                d = ex.get(key)
+                if isinstance(d, dict) and not float(d.get("faces", 0) or 0):
+                    d["faces"] = 0.4
+            a = ex.get("allinone")
+            for k in ("restore_cfg", "upscale_cfg"):
+                d = a.get(k) if isinstance(a, dict) else None
+                if isinstance(d, dict) and not float(d.get("faces", 0) or 0):
+                    d["faces"] = 0.4
+            ex["faces_on_v5"] = True
         if ex.get("defaults_v3"):
             return js
         js.container = "mp4"
@@ -673,8 +685,20 @@ class App(_Base):
         self.after(30000, self._heartbeat)              # 🩺 health lines in the log while a job runs
         if getattr(self, "_last_run", None):
             self.after(1500, self._show_last_run)
-        self.after(4000, self._offer_restore)           # 💾 fresh install + a learning backup -> restore it?
-        self.after(7000, self._check_virtual_memory)    # 🧠 page file off / too small -> 🛠 Fix it for me
+        try:                                             # ⚡ first start / new hardware: test & tune this PC first
+            from . import pc_tune as _PT
+            tune_first = _PT.needed()
+        except Exception:
+            tune_first = False
+        held = []                                        # (startup windows wait until the test has finished)
+
+        def later(ms, fn):
+            if tune_first:
+                held.append(fn)
+            else:
+                self.after(ms, fn)
+        later(4000, self._offer_restore)                # 💾 fresh install + a learning backup -> restore it?
+        later(7000, self._check_virtual_memory)         # 🧠 page file off / too small -> 🛠 Fix it for me
         try:                                             # 🛠 fixes chosen earlier (safe memory / CPU encoder)
             from . import fixes
             if self.settings_extra.get("safe_memory"):
@@ -696,23 +720,27 @@ class App(_Base):
             self.settings_extra["seen_version"] = APP_VERSION
             from .whatsnew import notes
             if notes(APP_VERSION):
-                self.after(9000, lambda: self._tools_menu("✨ What's new…"))
+                later(9000, lambda: self._tools_menu("✨ What's new…"))
         elif fresh:
             self.settings_extra["seen_version"] = APP_VERSION
         self.after(200, lambda: self.set_mode(self.settings_extra.get("mode", "beginner" if fresh else "advanced")))
         if not self.settings_extra.get("welcome_done"):  # 🏁 the very first start
-            self.after(2500, lambda: self.open_start_screen(first=True))
+            later(2500, lambda: self.open_start_screen(first=True))
         self.after(BACKUP_EVERY_MS, self._auto_backup)  # 💾 every 10 minutes (only when something was learned)
         try:                                            # ⬆ once a week: newer versions, tested on this PC first
             from .updates_gui import background_check
             background_check(self)
         except Exception:
             pass
-        try:                                            # ⚡ first start / new hardware: test & tune this PC
-            from .pctune_gui import first_start
-            first_start(self)
+        try:                                            # ⚡ first start / new hardware: the test opens first, stays
+            from .pctune_gui import first_start         #    in front and blocks every job until it has finished
+            if tune_first and not first_start(
+                    self, on_done=lambda: [self.after(800 + 1500 * i, f) for i, f in enumerate(held)]):
+                for i, f in enumerate(held):
+                    self.after(800 + 1500 * i, f)
         except Exception:
-            pass
+            for i, f in enumerate(held):
+                self.after(800 + 1500 * i, f)
         try:                                            # 🧹 at every start: files no longer needed are deleted
             from .cleanup import later as cleanup_later
             cleanup_later(self, full=True, delay_ms=60_000)
@@ -1248,6 +1276,44 @@ class App(_Base):
         self.start_btn.configure(fg_color=PRESET_COLORS[key])
 
     def _add_paths(self, paths):
+        if getattr(self, "_adding_paths", False):     # a folder's videos: the outer call asks once
+            return self._add_paths_now(paths)
+        before = len(self.rows)
+        self._adding_paths = True
+        try:
+            self._add_paths_now(paths)
+        finally:
+            self._adding_paths = False
+        if len(self.rows) > before:                    # 📁 new videos: ask where the finished ones go
+            self._save_confirmed = False
+            videos = [r.path for r in self.rows[before:]]
+            self.after(150, lambda: self._ask_save_folder(videos))
+
+    def _ask_save_folder(self, videos=None):
+        """📁 Popup: where should the finished 3D movie(s) be saved? Shown once per add, before processing."""
+        if getattr(self, "_asking_save", False):
+            return
+        videos = videos or [r.path for r in self.rows if not row_done(r)] or [r.path for r in self.rows]
+        if not videos:
+            return
+        from . import save_prompt
+        from .engines import LETTERS
+        self._asking_save = True
+        try:
+            folder = save_prompt.ask(self, save_prompt.TAB_NAMES["3d"], self.output_dir.get(), videos,
+                                     LETTERS["3d"])
+        finally:
+            self._asking_save = False
+        self.output_dir.set(folder)
+        self.settings_extra["output_dir"] = folder
+        self._save_confirmed = True
+        self._log("📁 Finished 3D movies will be saved to: " + (folder or "the same folder as each original video"))
+
+    def _confirm_save_folder(self):
+        if self.rows and not getattr(self, "_save_confirmed", True):
+            self._ask_save_folder()
+
+    def _add_paths_now(self, paths):
         existing = {r.path for r in self.rows}
         for p in paths:
             p = p.strip("{}")
@@ -1568,6 +1634,12 @@ class App(_Base):
     def busy_tool(self, pause_web=False):
         """What is using the graphics card now (None = nothing). pause_web=True (a video job is starting):
         🌐 learning from the web is paused for it - it starts again by itself when nothing is running."""
+        try:                                            # ⚡ Test & tune: nothing else starts until it has finished
+            from .pctune_gui import BUSY as _TUNE, running as _tuning
+            if _tuning(self):
+                return _TUNE
+        except Exception:
+            pass
         if self.worker and self.worker.is_alive():
             return "The 3D conversion"
         qw = getattr(self, "_queue_win", None)
@@ -1827,8 +1899,8 @@ class App(_Base):
         return js
 
     def _out_path(self, src, s):
+        from .engines import name_3d, step_name
         base = os.path.splitext(os.path.basename(src))[0]
-        tag = {"normal": "3D", "cinema": "3D Cinema", "popout": "3D PopOut"}[s.preset]
         from .config import FORMATS
         fmt = FORMATS.get(s.output_format, FORMATS["full_sbs"])[1]
         folder = self.output_dir.get().strip() or os.path.dirname(src)
@@ -1837,11 +1909,11 @@ class App(_Base):
             return os.path.join(folder, f"{base} (Cinematic focus).{s.container}")
         from .config import MULTIVIEW
         if s.output_format in MULTIVIEW:                  # 🔮 the quilt tag the Looking Glass player reads
-            return os.path.join(folder, f"{base} ({tag} glasses-free)_{fmt}.{s.container}")
+            return os.path.join(folder, f"{step_name(base, '3d')} (glasses-free)_{fmt}.{s.container}")
         if getattr(s, "vr_naming", False):
             from .config import VR_TAGS
             vr = VR_TAGS.get(s.output_format, "_LR")
-        return os.path.join(folder, f"{base} ({tag} {fmt}){vr}.{s.container}")
+        return os.path.join(folder, f"{name_3d(base, s.preset, fmt)}{vr}.{s.container}")
 
     def fine_tuning(self):
         t = getattr(self, "_ft_thread", None)
@@ -2048,7 +2120,7 @@ class App(_Base):
         def recipes(e=None):
             p = page()
             (p.open_recipes if p is not None and hasattr(p, "open_recipes") else self.open_recipes)()
-        order = ["3d", "restore", "color", "upscale", "allinone", "audio"]
+        order = ["3d", "restore", "upscale", "color", "allinone", "audio"]
         binds = [("<Control-o>", add), ("<F5>", start), ("<Escape>", stop), ("<Control-r>", recipes),
                  ("<Control-F>", lambda e: self.open_final_step()), ("<Control-S>", lambda e: self.open_start_screen())]
         binds += [(f"<Control-Key-{i + 1}>", lambda e, k=k: self.show_page(k)) for i, k in enumerate(order)]
@@ -2382,6 +2454,7 @@ class App(_Base):
     # ------------------------------------------------------------ jobs
     def _start_full(self):
         self.test_mode = False
+        self._confirm_save_folder()
         try:                                             # 🩺 Before you start - only shown when something is wrong
             from .preflight import ask, checks
             from .jobpage import row_done
@@ -2391,6 +2464,7 @@ class App(_Base):
 
     def _quick_test(self):
         self.test_mode = True
+        self._confirm_save_folder()
         self._start()
 
     def _start(self):
@@ -2530,6 +2604,13 @@ class App(_Base):
                     cleanup(clip)
         self.msgs.put(("done", (finals, failed)))
 
+    def _job_timer(self):
+        """⏱ the 3D tab's time-left / FPS estimator and its progress window."""
+        if getattr(self, "_timer", None) is None:
+            from .job_timer import JobTimer
+            self._timer = JobTimer(self, "3D conversion")
+        return self._timer
+
     def _poll(self):
         try:
             while True:
@@ -2546,6 +2627,7 @@ class App(_Base):
                     self.stat_labels["speed"].configure(text="–")
                     self.stat_labels["frames"].configure(text="–")
                     self.stat_labels["eta"].configure(text="–")
+                    self._job_timer().start_movie(self.ops.movie, getattr(self, "_t_start", None))
                 elif kind == "progress" and "preview" in data:
                     before, sbs = data["preview"]
                     self.preview_images = self._images_3d(before, sbs)
@@ -2558,16 +2640,17 @@ class App(_Base):
                         self.stat_labels["speed"].configure(text="–")
                         self.stat_labels["frames"].configure(text="–")
                         self.stat_labels["eta"].configure(text="–")
-                    self.ops.update(data.get("stage", ""), data.get("fraction", 0), data.get("eta"))
+                    timer = self._job_timer()
+                    est = timer.progress(data)      # ⏱ estimated for steps without fps / eta
+                    self.ops.update(data.get("stage", ""), data.get("fraction", 0), est["eta"])
                     frac = max(0.0, min(1.0, data.get("fraction", 0)))
                     self.bar.set(frac)
                     self.stage_lbl.configure(text=data.get("stage", ""))
                     self.pct_lbl.configure(text=f"{frac:.1%}")
-                    if "fps" in data:
-                        self.stat_labels["speed"].configure(text=f"{data['fps']:.1f} fps")
-                        self.stat_labels["eta"].configure(text=fmt_time(data.get("eta")))
-                        if "frame" in data and "total" in data:
-                            self.stat_labels["frames"].configure(text=f"{data['frame']:,} / {data['total']:,}")
+                    from .job_timer import apply_labels
+                    apply_labels(self.stat_labels, est)
+                    if timer.win is not None and timer.win.alive():
+                        timer.win.update(est, self.ops.total_time.cget("text"))
                 elif kind == "result":
                     self.preview_images = data
                     self._badge("✓ RESULT", GOOD, "finished 3D file - move “Moment” and press ✓ Result to compare")
@@ -2601,6 +2684,7 @@ class App(_Base):
                     self.preview_btn.configure(state="normal", text="👁  Preview")
                     self._log("Live preview: " + data.splitlines()[-1])
                 elif kind == "done":
+                    self._job_timer().finish()
                     self._set_busy(False)
                     self.after(300, self.restore_freeup)     # ⚡ your own power plan back
                     self.ops.complete(self.stop_event.is_set())

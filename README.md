@@ -42,11 +42,15 @@ Actual needs depend on resolution, depth model, batch size, enabled stages, numb
 
 CUDA-dependent features need supported NVIDIA hardware/software. Some host tasks offer DirectML or CPU paths for AMD/Intel, but support differs by model; the embedded DDColor colorizer currently uses CUDA or CPU, not universal GPU acceleration. Old/integrated GPUs, unsupported drivers/architectures and low memory may prevent operation. Start with small batches, modest resolution and a short sample. The app caps CPU use at at most 12 threads and does not change Windows' pagefile automatically.
 
+The embedded colorizer uses a bounded OpenCV thread pool on CUDA and reuses frame-edge calculations without removing its motion or boundary checks. Actual speed gains depend on the video and settings.
+
+The step tabs run in the order Restore → Upscale → Colorize → Audio → 3D. Every processing tab opens a ⏱ progress window with elapsed time, an estimated time left and average FPS (estimated from progress when a step does not count frames), and shows a popup with a sound when the job is complete or fails. All-in-One still colorizes before enlarging, because that is much faster.
+
 ## Choose the task you need
 
 | Tab | Purpose |
 | --- | --- |
-| Restore | Dust/scratch/flicker repairs, optional stabilization, neural cleanup and face restoration |
+| Restore | Motion-safe dust/scratch/flicker repairs, optional deep speck repair for larger dust blobs, optional stabilization, neural cleanup, face restoration and a Detail guard that returns distorted or lost detail from the original |
 | Colorize | Embedded AI Video Colorizer, including **Github AI Colorize**, preview looks and guided palettes |
 | Upscale | Neural/classic enlargement, optional filtering, frame-rate conversion and HDR treatment |
 | Audio | Soundtrack cleanup, synthesized surround and optional local AI subtitles |

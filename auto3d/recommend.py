@@ -71,9 +71,9 @@ def plan(tab, h):
         s["scene_look"] = True
         s["size_gb"] = 4.0
     elif tab == "restore":
-        s.update(auto=True, ai=gpu, faces=0.4 if (gpu and v >= 6) else 0.0, stabilize=False, size_gb=4.0)
+        s.update(auto=True, ai=gpu, faces=0.4 if gpu else 0.0, stabilize=False, size_gb=4.0)
         why.append("Automatic restoration (the film is measured and every strength chosen).")
-        why.append("😊 Face restoration 40%." if s["faces"] else "Face restoration off - it needs a 6 GB+ card.")
+        why.append("😊 Face restoration 40%." if s["faces"] else "Face restoration off - it needs a graphics card.")
         if not gpu:
             why.append("AI clean-up off - no supported graphics card (the processor would be very slow).")
     elif tab == "upscale":
@@ -89,7 +89,7 @@ def plan(tab, h):
         else:
             s.update(model="classic" if not gpu else "general", res="Full HD 1080p", turbo=True)
             why.append("Full HD, Turbo - a small or no graphics card.")
-        s["faces"] = 0.4 if v >= 6 else 0.0
+        s["faces"] = 0.4 if gpu else 0.0
         s["size_gb"] = 5.0
     elif tab == "allinone":
         s["one_pass"] = v >= 10

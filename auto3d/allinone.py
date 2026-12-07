@@ -113,6 +113,7 @@ class AllInOne:
                         cs.model = "x4plus"
             if s.titan:
                 cs.faces = max(getattr(cs, "faces", 0.0), 0.5)
+                cs.multiframe = 1.0
                 cs.speed = "Quality"
             # 🎨 colour correction once: in restore, or in upscale when there is no restore step
             cs.color_fix = s.color_fix if (step == "restore" or not s.restore) else "Off"
@@ -144,6 +145,7 @@ class AllInOne:
                 setattr(eng.s, k, getattr(rs, k))
             eng.s.denoise = max(float(eng.s.denoise), float(rs.denoise))
             eng.s.faces = max(float(getattr(eng.s, "faces", 0)), float(getattr(rs, "faces", 0)))
+            eng.s.multiframe = max(float(getattr(eng.s, "multiframe", 0)), float(getattr(rs, "multiframe", 0)))
             eng.s.stability = max(float(eng.s.stability), float(rs.stability))
             eng.s.stabilize = bool(s.stabilize)
             eng.s.ff_pre = combine(rs.ff_pre, eng.s.ff_pre) if rs.ff_pre else eng.s.ff_pre
@@ -174,7 +176,7 @@ class AllInOne:
             self.log("  " + w)
         up, uwhy = for_tab("upscale", a)
         cfg = RestoreSettings.from_dict(copy.deepcopy(s.upscale_cfg))
-        for k in ("model", "denoise", "sharpen", "target_fps", "fps_method", "faces"):
+        for k in ("model", "denoise", "sharpen", "target_fps", "fps_method", "faces", "multiframe"):
             if k in up:
                 setattr(cfg, k, up[k])
         cfg.ff_pre = build(up.get("_flags", {}), up.get("_ff_denoise", "Off"))

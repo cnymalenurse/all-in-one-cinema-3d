@@ -27,10 +27,10 @@ TABS = {
     "restore": "① RESTORE - repairs old or damaged film: dust and specks, line scratches, flicker, grain and noise "
                "(Real-ESRGAN AI), camera shake (automatic stabilisation) and soft faces (GFPGAN). Start here with "
                "old footage.",
-    "colorize": "② COLORIZE - adds natural colour to black & white video with AI (DDColor / DeOldify). 12 styles plus "
+    "colorize": "③ COLORIZE - adds natural colour to black & white video with AI (DDColor / DeOldify). 12 styles plus "
                 "option 9 'Reference Image': one frame of each video is colorized (free, no login) and the whole film "
                 "follows its colours.",
-    "upscale": "③ UPSCALE - enlarges video to 720p / 1080p / 2K / 4K with AI (aspect ratio always kept), cleans it "
+    "upscale": "② UPSCALE - enlarges video to 720p / 1080p / 2K / 4K with AI (aspect ratio always kept), cleans it "
                "with FFmpeg filters, can change the frame rate (RIFE AI), make slow motion, restore faces and output "
                "HDR10. ✨ One-click fix sets everything for each video.",
     "audio": "④ AUDIO - repairs the soundtrack (hum, hiss, clicks, distortion, quiet dialogue, uneven volume) and "

@@ -31,16 +31,16 @@ def fixed_colorized_path(path):
 
 
 def colorized_output_paths(path):
-    """Choose a non-overwriting final colorized name."""
+    """Choose a non-overwriting final colorized name: the title, then the Colorize step letter ('Movie C.mp4')."""
     base, extension = os.path.splitext(path)
-    for suffix in ("_colorized", " (colorized)", " colorized"):
-        if base.lower().endswith(suffix):
+    for suffix in ("_colorized", " (colorized)", " colorized", " C"):
+        if base.lower().endswith(suffix.lower()):
             base = base[:-len(suffix)]
             break
     number = 1
     while True:
         stem = base if number == 1 else base + "_" + str(number)
-        colorized = stem + " colorized" + extension
+        colorized = stem + " C" + extension
         fixed = fixed_colorized_path(colorized)
         if not os.path.lexists(colorized) and not os.path.lexists(fixed):
             return colorized, fixed
@@ -211,15 +211,19 @@ class VideoColorizer:
         self.inference_threads = min(4, max(1, self.cpu_thread_limit - 2))
         if self.model_runtime.device == "cuda":
             self.inference_threads = 1
+        self.opencv_threads = (
+            min(4, max(1, self.cpu_thread_limit - self.inference_threads - 1))
+            if self.model_runtime.device == "cuda" else 1
+        )
         self.encoder_threads = max(
-            1, self.cpu_thread_limit - self.inference_threads - 1
+            1, self.cpu_thread_limit - self.inference_threads - self.opencv_threads
         )
         self.encoder_cache = {}
         self.scene_cache_path = os.path.join(learned_dir, "scene_analysis_cache.npz")
         self.performance_profile_path = os.path.join(learned_dir, "performance_profile.json")
         self.last_calibration_warning = ""
-        # Keep in-process native pools small; FFmpeg receives the remaining budget.
-        cv2.setNumThreads(1)
+        # Reserve CPU capacity for inference and FFmpeg within the thread budget.
+        cv2.setNumThreads(self.opencv_threads)
         try:
             import torch
             torch.set_num_threads(self.inference_threads)
@@ -1722,8 +1726,18 @@ class VideoColorizer:
     TEMPORAL_CUT_THRESHOLD = 30.0
 
     @staticmethod
+    def _frame_edges(gray, cache=None):
+        size = gray.shape
+        if cache is not None and size in cache:
+            return cache[size]
+        edges = cv2.dilate(cv2.Canny(gray, 35, 75), np.ones((3, 3), np.uint8))
+        if cache is not None:
+            cache[size] = edges
+        return edges
+
+    @staticmethod
     def _temporal_chroma_blend(previous_gray, gray, previous_color, color,
-                               strength=None):
+                               strength=None, edge_cache=None):
         """Keep colors steady between frames: the previous frame's chroma is
         motion-compensated onto this frame with optical flow and blended in
         wherever the picture matches (same object). Luminance and detail always
@@ -1765,7 +1779,7 @@ class VideoColorizer:
         valid = ((map_x >= 0) & (map_x <= fw - 1) & (map_y >= 0) & (map_y <= fh - 1) &
                  (np.abs(cur_texture - warped_texture) <= 8) &
                  (np.hypot(difference[:, :, 0], difference[:, :, 1]) <= 55))
-        edges = cv2.dilate(cv2.Canny(small_cur, 35, 75), np.ones((3, 3), np.uint8))
+        edges = VideoColorizer._frame_edges(small_cur, edge_cache)
         valid &= edges == 0
         weight = np.clip(1.0 - error / 26.0, 0.0, 1.0) * strength * valid
         valid &= weight > 0
@@ -1773,7 +1787,7 @@ class VideoColorizer:
         if (fw, fh) != (width, height):
             delta = cv2.resize(delta, (width, height), interpolation=cv2.INTER_LINEAR)
             valid = cv2.resize(valid.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST) > 0
-        full_edges = cv2.dilate(cv2.Canny(gray, 35, 75), np.ones((3, 3), np.uint8))
+        full_edges = VideoColorizer._frame_edges(gray, edge_cache)
         valid &= full_edges == 0
         cur_lab[:, :, 1:] = np.clip(cur_lab[:, :, 1:] + delta, 0, 255).astype(np.uint8)
         result = cv2.cvtColor(cur_lab, cv2.COLOR_LAB2BGR)
@@ -1781,7 +1795,7 @@ class VideoColorizer:
         return result
 
     @staticmethod
-    def _stable_color_blend(previous_gray, gray, previous_color, color):
+    def _stable_color_blend(previous_gray, gray, previous_color, color, edge_cache=None):
         """Stabilize only forward/backward-consistent motion away from edges."""
         if (previous_gray is None or previous_gray.shape != gray.shape or
                 previous_color.shape != color.shape or
@@ -1797,7 +1811,7 @@ class VideoColorizer:
         cur_texture = cur.astype(np.float32) - cv2.blur(cur.astype(np.float32), (9, 9))
         prev_texture = prev.astype(np.float32) - cv2.blur(prev.astype(np.float32), (9, 9))
         valid &= np.abs(cur_texture - cv2.remap(prev_texture, mx, my, cv2.INTER_LINEAR)) <= 5
-        edge = cv2.dilate(cv2.Canny(cur, 35, 75), np.ones((3, 3), np.uint8))
+        edge = VideoColorizer._frame_edges(cur, edge_cache)
         valid &= edge == 0
         valid = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8))
         if not np.any(valid):
@@ -1819,7 +1833,7 @@ class VideoColorizer:
         if size != (width, height):
             delta = cv2.resize(delta, (width, height), interpolation=cv2.INTER_LINEAR)
             valid = cv2.resize(valid, (width, height), interpolation=cv2.INTER_NEAREST)
-        full_edges = cv2.dilate(cv2.Canny(gray, 35, 75), np.ones((3, 3), np.uint8))
+        full_edges = VideoColorizer._frame_edges(gray, edge_cache)
         valid &= (full_edges == 0).astype(np.uint8)
         lab = cv2.cvtColor(color, cv2.COLOR_BGR2LAB)
         lab[:, :, 1:] = np.clip(lab[:, :, 1:].astype(np.float32) + delta, 0, 255).astype(np.uint8)
@@ -1828,7 +1842,7 @@ class VideoColorizer:
         return result
 
     @staticmethod
-    def _inpaint_small_color_gaps(gray, color):
+    def _inpaint_small_color_gaps(gray, color, edge_cache=None):
         """Fill small neutral holes only when their surrounding surface agrees."""
         height, width = gray.shape
         scale = min(1.0, 640.0 / max(height, width))
@@ -1842,7 +1856,7 @@ class VideoColorizer:
         count, labels, stats, _ = cv2.connectedComponentsWithStats(neutral, 8)
         corrections = np.zeros((*light.shape, 2), np.float32)
         mask = np.zeros(light.shape, np.uint8)
-        edges = cv2.dilate(cv2.Canny(light, 35, 75), np.ones((3, 3), np.uint8))
+        edges = VideoColorizer._frame_edges(light, edge_cache)
         for index in range(1, count):
             x, y, w, h, area = stats[index]
             if area < 12 or area > 2000 or w > 70 or h > 70:
@@ -1874,7 +1888,7 @@ class VideoColorizer:
             mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
         full_lab = cv2.cvtColor(color, cv2.COLOR_BGR2LAB)
         full_ab = full_lab[:, :, 1:].astype(np.float32) - 128
-        mask &= (cv2.dilate(cv2.Canny(gray, 35, 75), np.ones((3, 3), np.uint8)) == 0)
+        mask &= (VideoColorizer._frame_edges(gray, edge_cache) == 0)
         mask &= (np.hypot(full_ab[:, :, 0], full_ab[:, :, 1]) <= 8).astype(np.uint8)
         full_lab[:, :, 1:] = np.clip(full_lab[:, :, 1:].astype(np.float32) + corrections, 0, 255).astype(np.uint8)
         result = cv2.cvtColor(full_lab, cv2.COLOR_LAB2BGR)
@@ -2081,16 +2095,18 @@ class VideoColorizer:
                 if guide:
                     from scene_memory import apply_guide
                     color = apply_guide(color, gray, guide, memory_state, frame_no)
+                edge_cache = {}
                 if stable_color or model_index == self.STABLE_COLOR_MODEL_INDEX:
                     if previous_gray is not None:
                         color = self._temporal_chroma_blend(
-                            previous_gray, gray, previous_color, color)
-                    color = self._stable_color_blend(previous_gray, gray, previous_color, color)
+                            previous_gray, gray, previous_color, color, edge_cache=edge_cache)
+                    color = self._stable_color_blend(
+                        previous_gray, gray, previous_color, color, edge_cache=edge_cache)
                 elif previous_gray is not None:
                     color = self._temporal_chroma_blend(
-                        previous_gray, gray, previous_color, color
+                        previous_gray, gray, previous_color, color, edge_cache=edge_cache
                     )
-                color = self._inpaint_small_color_gaps(gray, color)
+                color = self._inpaint_small_color_gaps(gray, color, edge_cache=edge_cache)
                 if quality_mode == "Fast":
                     color = cv2.bilateralFilter(color, 3, 10, 10)
                 elif quality_mode == "Quality":

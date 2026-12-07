@@ -91,6 +91,14 @@ def recommend(path, log=None):
     r["model"] = "anime" if cartoon > 0.55 else "general"
     why.append("Looks like animation → Real-ESRGAN AnimeVideo." if r["model"] == "anime"
                else "Live action → Real-ESRGAN General.")
+    # ---- 🎞 multi-frame detail (tested on true 1080p film: clearly more real detail than one frame alone)
+    r["multiframe"] = 0.5 if r["model"] == "anime" else 1.0
+    why.append(f"🎞 Multi-frame detail {r['multiframe']:.0%}: up to 5 frames before and after (same shot only) are "
+               "lined up and merged, so real detail stays and grain cancels out"
+               + ("." if r["model"] == "anime" else ", then gently de-blurred."))
+    r["faces"] = 0.0 if r["model"] == "anime" else 0.4
+    if r["faces"]:
+        why.append("Live action → face restoration 40% on automatically (eyes, mouths, skin).")
     # ---- denoise / sharpen from grain level
     if sigma > 6:
         r["denoise"], r["sharpen"], r["ff_denoise"] = 0.8, 0.05, DEN_MED

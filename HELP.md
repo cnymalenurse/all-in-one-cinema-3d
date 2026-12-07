@@ -9,7 +9,7 @@ This Windows application combines video restoration, plausible AI colorization, 
 
 1. Extract the entire ZIP to a dedicated folder. Open the **All In One Cinema 3D Deluxe** folder, run **install.bat** and wait for dependency setup.
 2. Open **All In One Cinema 3D Deluxe** with its launcher.
-3. Choose a tab: **Restore**, **Colorize**, **Upscale**, **Audio**, **3D**, or **All-in-One** for a combined job.
+3. Choose a tab: **Restore** (step 1), **Upscale** (step 2), **Colorize** (step 3), **Audio**, **3D**, or **All-in-One** for a combined job. While a job runs, a ⏱ progress window shows the elapsed time, an estimated countdown and the average FPS; when it finishes, a popup and a sound tell you.
 4. Add your media and choose the finished-file folder. Leave the original untouched.
 5. Review suggested settings and required models. Compare a short preview before a long job.
 6. Start processing. Wait for saving, checking and any chosen Final step to finish.
@@ -66,7 +66,9 @@ Reuse of intermediates requires the same source metadata, step, settings and ver
 
 Order: optional stabilization/preparation, damage analysis, classic dust/scratch/flicker repairs and low-light adjustment, optional AI cleanup/scaling and face restoration, temporal/post adjustments, then encoding and track handling.
 
-**Dust & specks:** repairs short-lived light/dark marks; may mistake moving detail for damage.
+**Dust & specks:** repairs short-lived light/dark marks. Marks that are also found nearby in the frame before or after, and larger changed areas, are treated as motion and kept; faint specks on busy or bright areas may be missed.
+**🧹 Deep speck repair:** also repairs larger dust and dirt blobs that Dust & specks leaves. A spot is repaired only if it is small, appears in one frame only (a small fast-moving object found again nearby is left alone) and has calm surroundings; it is filled from the neighbouring frames or inpainted from the surrounding picture where those differ. 0% disables it (default); 70-100% for dusty films. It can occasionally remove a one-frame flash or spark.
+**🛡 Detail guard:** compares each restored frame with the original and returns shapes and texture the clean-up distorted or smoothed away (luminance only, so colour is kept). Dust and scratch repairs and one-frame grain are not returned. 0% disables it; default 70%. Automatic settings leave it unchanged.
 **Line scratches:** repairs persistent thin vertical marks using neighboring pixels.
 **Deflicker:** evens out brightness variation, resetting at detected cuts. Can suppress intentional flashes.
 **AI grain & noise:** adjusts neural cleanup strength. Higher values can smooth grain and real texture.
@@ -101,6 +103,8 @@ Four engine options are supported: **DDColor Tiny**, **DDColor Large**, **DDColo
 Order: scene sampling and gallery, neural prediction, selected look/finishing, bounded manual guidance and inline motion-checked cleanup, encoded chunks and joining, supported-track muxing and verification.
 
 The embedded **Help me** button provides the detailed colorizer control guide. The standalone **Automatic color finishing for full videos** switch is not the same as this host's per-tab Automatic settings control. Leave host automatic settings OFF to keep selected manual color choices.
+
+After a colorization job, the comparison window offers **Side by side** and **Before / after wipe**. Drag the divider or use its slider; use the separate time slider to inspect another still frame. The wipe does not change the saved video.
 
 <!-- topic:scenecolour|Colorize|Fix colors manually and by scene|color|saturation brightness variation warm cast stone clothing mask -->
 # Fix colors manually and by scene

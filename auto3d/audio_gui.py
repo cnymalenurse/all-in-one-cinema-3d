@@ -19,6 +19,7 @@ class AudioPage(JobPage):
     START = "🔊   Restore & upmix sound"
     DONE_LABEL = "Sound restored!"
     SUFFIX = "Sound"
+    STEP = "audio"
     NEXT_OPTIONS = ("3d",)
     PREVIEW_TITLE = "Before / after (sound picture - hum shows as a bright line)"
     MAX_GB = MAX_SIZE_GB

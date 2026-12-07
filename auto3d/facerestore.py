@@ -63,6 +63,46 @@ def _gfpgan_path(log=print):
     raise RuntimeError(f"GFPGAN could not be downloaded ({err})")
 
 
+def _full_precision(path, log=print):
+    """GFPGAN's half-precision file gives flat, washed-out faces on NVIDIA CUDA (fp16 overflow inside the
+    StyleGAN decoder), so faces came out darker and blurrier than the frame around them. A full-precision
+    copy is made once from the file already on disk (no download, ~330 MB) and used instead."""
+    if not path.endswith(".fp16.onnx"):
+        return path
+    out = os.path.join(FACE_DIR, os.path.basename(path).replace(".fp16.onnx", ".fp32.onnx"))
+    if os.path.exists(out) and os.path.getsize(out) > 100_000_000:
+        return out
+    try:
+        import onnx
+        from onnx import TensorProto, numpy_helper
+        log("Preparing the face AI in full precision (one time, a few seconds)...")
+        m = onnx.load(path)
+        half, full = TensorProto.FLOAT16, TensorProto.FLOAT
+
+        def widen(t):
+            t.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(t).astype(np.float32), t.name))
+
+        for t in m.graph.initializer:
+            if t.data_type == half:
+                widen(t)
+        for n in m.graph.node:
+            for a in n.attribute:
+                if a.name == "to" and a.i == half:
+                    a.i = full
+                if a.HasField("t") and a.t.data_type == half:
+                    widen(a.t)
+        for v in list(m.graph.input) + list(m.graph.output) + list(m.graph.value_info):
+            if v.type.tensor_type.elem_type == half:
+                v.type.tensor_type.elem_type = full
+        os.makedirs(FACE_DIR, exist_ok=True)
+        onnx.save(m, out + ".part")
+        os.replace(out + ".part", out)
+        return out
+    except Exception as e:      # noqa
+        log(f"Full-precision face AI not possible ({type(e).__name__}) - using the half-precision file.")
+        return path
+
+
 def download_all(log=print):
     _yunet_path(log)
     _gfpgan_path(log)
@@ -107,13 +147,41 @@ def _mask():
     return _MASK
 
 
+def match_tone(crop, fixed, sigma=10.0):
+    """GFPGAN can make a face darker, lighter or flatter. Keep the original face's brightness, shading and
+    contrast (local mean and spread) and take only the fine detail (eyes, skin texture) from the restored face."""
+    import cv2
+    w = np.array([0.299, 0.587, 0.114], np.float32)
+    fixed = fixed.astype(np.float32)
+    ly = crop.astype(np.float32) @ w
+    lf = fixed @ w
+    g = lambda a: cv2.GaussianBlur(a, (0, 0), sigma)
+    my, mf = g(ly), g(lf)
+    sy = np.sqrt(np.maximum(g((ly - my) ** 2), 0)) + 1.0
+    sf = np.sqrt(np.maximum(g((lf - mf) ** 2), 0)) + 1.0
+    k = np.clip(sy / sf, 0.8, 1.6)
+    target = my + (lf - mf) * k
+    return fixed + (target - lf)[..., None]
+
+
+def keep_gray(crop, fixed, limit=4.0):
+    """Black-and-white film: GFPGAN invents skin colour (a pink box around the face). For a grey face crop
+    only the restored brightness detail is used and the original grey colour is kept."""
+    c = crop.astype(np.float32)
+    chroma = np.abs(c - c.mean(axis=2, keepdims=True)).mean()
+    if chroma > limit:
+        return fixed
+    y = fixed[..., 0] * 0.299 + fixed[..., 1] * 0.587 + fixed[..., 2] * 0.114
+    return c - (c @ np.array([0.299, 0.587, 0.114], np.float32))[..., None] + y[..., None]
+
+
 class FaceRestorer:
     def __init__(self, vendor, log=print):
         import cv2
         from .colorize import _new_session
         self.cv2 = cv2
         self.det = cv2.FaceDetectorYN.create(_yunet_path(log), "", (320, 320), 0.8, 0.3, 50)
-        self.sess = _new_session(_gfpgan_path(log), vendor, lambda m: None)
+        self.sess = _new_session(_full_precision(_gfpgan_path(log), log), vendor, lambda m: None)
         inp = self.sess.get_inputs()[0]
         self.inp, self.dtype = inp.name, (np.float16 if "float16" in inp.type else np.float32)
         self.faces_done = 0
@@ -153,7 +221,7 @@ class FaceRestorer:
         for lm in lms:
             M = similarity(lm, TEMPLATE)
             crop = cv2.warpAffine(rgb, M, (512, 512), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-            fixed = self.restore_crop(crop)
+            fixed = keep_gray(crop, match_tone(crop, self.restore_crop(crop)))
             fixed = crop * (1 - strength) + fixed * strength
             Mi = cv2.invertAffineTransform(M)
             back = cv2.warpAffine(fixed, Mi, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)

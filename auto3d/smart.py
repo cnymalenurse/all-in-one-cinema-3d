@@ -230,10 +230,11 @@ def _for_tab(tab, a, vram_gb=8.0):
     anime = up["model"] == "anime"
     noisy = _noisy(a)
     o, why = {}, []
-    faces = 0.4 if (th <= 576 and not anime) else 0.0
+    faces = 0.0 if anime else 0.4        # 😊 on automatically for live action
     if tab == "restore":
         o.update(auto=True, ai=True, stabilize=a["shake"] >= SHAKY, faces=faces, true_res=True,
                  model="anime" if anime else "general", upscale="Keep original size")
+        o["multiframe"] = up.get("multiframe", 1.0)
         o["denoise"] = up["denoise"]
         o["dust"] = 0.6 if _old(a) else 0.3
         o["scratches"] = 0.5 if a["bw"] else 0.25
@@ -248,7 +249,9 @@ def _for_tab(tab, a, vram_gb=8.0):
                    f"anti-flicker stability {o['stability']:.0%}.")
         why.append(f"Camera shake {a['shake']:.2f}% → " + ("stabilise." if o["stabilize"] else "steady, no stabilising."))
         if faces:
-            why.append("Low-resolution live action → face restoration 40%.")
+            why.append("Live action → face restoration 40% (on automatically).")
+        why.append(f"🎞 Multi-frame detail {o['multiframe']:.0%}: up to 5 frames either side of the same shot merged "
+                   "for real detail, plus a gentle de-blur.")
         why.append(f"File size {o['target_size_gb']} GB for {a['height']}p, {a['duration'] / 60:.0f} min.")
     elif tab == "color":
         from .claude_color import NAME as CLAUDE
@@ -269,7 +272,8 @@ def _for_tab(tab, a, vram_gb=8.0):
             why.append("Grainy film → slightly calmer colour (90%) and extra colour stability against flicker.")
     elif tab == "upscale":
         o.update(upscale=up["upscale"], model=up["model"], denoise=up["denoise"], sharpen=up["sharpen"],
-                 target_fps=up["target_fps"], fps_method=up["fps_method"], true_res=True, faces=faces)
+                 target_fps=up["target_fps"], fps_method=up["fps_method"], true_res=True, faces=faces,
+                 multiframe=up.get("multiframe", 1.0))
         o["_flags"], o["_ff_denoise"] = up["flags"], up["ff_denoise"]
         o["target_size_gb"] = recommend_size(a, OUT_H.get(up["upscale"], a["height"]))[0]
         why += up["reasons"]

@@ -33,6 +33,8 @@ class VideoColorizerPage(ctk.CTkFrame):
             self.colorizer.automatic_settings_var = self.automatic_settings_var
             self.colorizer.prepare_video_job = self._prepare_video_job
             self.colorizer.pack(fill="both", expand=True)
+            self._asked_for = ""
+            self.colorizer.input_path.trace_add("write", lambda *a: self.after(150, self._input_changed))
         except Exception as exc:
             detail = traceback.format_exc()
             try:
@@ -45,6 +47,23 @@ class VideoColorizerPage(ctk.CTkFrame):
             ctk.CTkLabel(self, text="The Video Colorizer could not start.\n\n" + detail[-1500:],
                          text_color=TEXT, fg_color=CARD, justify="left", anchor="w",
                          wraplength=900).pack(fill="both", expand=True, padx=8, pady=8)
+
+    def _input_changed(self):
+        """📁 A video was added to Step 3: ask where the finished colorized video should be saved."""
+        src = self.colorizer.input_path.get().strip()
+        if not src or not os.path.isfile(src) or os.path.normcase(src) == os.path.normcase(self._asked_for):
+            return
+        self._asked_for = src
+        from . import save_prompt
+        from .engines import LETTERS
+        folder = save_prompt.ask(self, save_prompt.TAB_NAMES["color"],
+                                 self.app.settings_extra.get("color_output_dir", ""), [src], LETTERS["colorize"])
+        self.app.settings_extra["color_output_dir"] = folder
+        ext = (self.colorizer.saved_output_settings.get("container") or "mp4").lstrip(".")
+        target = os.path.join(folder or os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + "." + ext)
+        from engine import colorized_output_paths
+        self.colorizer.output_path.set(colorized_output_paths(target)[0])
+        self.app._log("📁 The colorized video will be saved to: " + os.path.dirname(self.colorizer.output_path.get()))
 
     def _job_completed(self, source, output, settings, style, model_index, seconds):
         from . import tab_learning_sync
@@ -93,8 +112,9 @@ class VideoColorizerPage(ctk.CTkFrame):
                              target_size_gb=float(saved.get("size_gb", 4)))
 
     def out_path(self, src, fmt):
+        from .engines import step_name
         base = os.path.splitext(os.path.basename(src))[0]
-        return os.path.join(os.path.dirname(src), f"{base} (Colorized).{fmt}")
+        return os.path.join(os.path.dirname(src), f"{step_name(base, 'colorize')}.{fmt}")
 
     def engine(self, settings, log, progress, stop):
         from .vc_colorizer import Colorizer

@@ -224,6 +224,11 @@ def measure_memory():
 
 
 # ------------------------------------------------------------------ deciding
+def _standard_models():
+    from .config import MODEL_BALANCED, MODEL_BEST, MODEL_FAST
+    return {MODEL_FAST: "small", MODEL_BALANCED: "base", MODEL_BEST: "large"}
+
+
 def decide(m, tiers=None):
     """The tuning from the measurements (pure - also used by the tests)."""
     from .config import MODEL_INFO
@@ -234,12 +239,8 @@ def decide(m, tiers=None):
         b, model, res = _tier(usable + 0.6, m.get("vendor", "nvidia"))   # (usable + what Windows keeps)
         t.update(batch=b, model=model, res=res)
     fps = m.get("depth_fps") or {}
-    by_size = {}
-    for name, v in fps.items():
-        n = name.lower()
-        size = "large" if "large" in n else "base" if "base" in n else "small" if "small" in n else None
-        if size:
-            by_size[size] = (name, v)
+    # only the three standard 3D models - never a special one (metric / indoor / outdoor) that only shares a size
+    by_size = {size: (name, fps[name]) for name, size in _standard_models().items() if name in fps}
     if "large" in by_size and by_size["large"][1] >= TARGET_FPS["large"] and usable >= 7:
         t["model"] = by_size["large"][0]
     elif "base" in by_size and by_size["base"][1] >= TARGET_FPS["base"]:
@@ -347,7 +348,17 @@ def tuning(gpu=None, vram=None):
         m = d.get("measured") or {}
         same = d and (gpu is None or (m.get("gpu") == gpu and (vram is None or round(m.get("vram_total") or 0) ==
                                                                 round(vram))))
-        _APPLIED.update(key=key, t=(d.get("tuning") or {}) if same else {})
+        t = dict(d.get("tuning") or {}) if same else {}
+        if t.get("model") and t["model"] not in _standard_models():
+            try:                                 # (saved by 1.6.8 and older: re-decided from the saved measurements)
+                fixed = decide(m).get("model")
+            except Exception:       # noqa
+                fixed = None
+            if fixed:
+                t["model"] = fixed
+            else:
+                t.pop("model")
+        _APPLIED.update(key=key, t=t)
     return _APPLIED["t"]
 
 

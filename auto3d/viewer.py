@@ -27,12 +27,30 @@ def _fit(img, w, h):
     return img.resize((max(1, int(img.width * s)), max(1, int(img.height * s))), Image.LANCZOS)
 
 
+SCREEN_SHARE = 0.625      # 🖥 the live preview window: 62.5 % of the screen's width and height, centred
+
+
+def screen_share_geometry(win, share=SCREEN_SHARE):
+    """'WxH+X+Y' covering `share` of the screen, centred (in CustomTkinter units, which it scales by DPI)."""
+    try:
+        sw, sh = int(win.winfo_screenwidth()), int(win.winfo_screenheight())
+        try:
+            scale = float(win._get_window_scaling()) or 1.0
+        except Exception:
+            scale = 1.0
+        w, h = int(sw * share / scale), int(sh * share / scale)
+        x, y = int((sw - sw * share) / 2 / scale), int((sh - sh * share) / 2 / scale)
+        return f"{max(640, w)}x{max(420, h)}+{x}+{y}"
+    except Exception:
+        return "1400x860"
+
+
 class CompareWindow(ctk.CTkToplevel):
     def __init__(self, master, page, title, on_close=None):
         super().__init__(master)
         self.page, self.on_close = page, on_close
         self.title(f"{title} – compare")
-        self.geometry("1400x860")
+        self.geometry(screen_share_geometry(self, SCREEN_SHARE))
         self.minsize(640, 420)
         self.configure(fg_color=BG)
         self.split = 0.5

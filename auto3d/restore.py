@@ -26,6 +26,7 @@ import tempfile
 import urllib.request
 from dataclasses import asdict, dataclass, field
 
+import cv2
 import numpy as np
 import torch
 import torch.nn as nn
@@ -36,6 +37,8 @@ from . import hardware
 from .analyzer import SceneCutDetector
 from .config import FOLDERS, MAX_SIZE_GB, MIN_SIZE_GB
 from . import accelerator as acc
+from . import detail_guard
+from . import multiframe
 from .live import LiveFeed, tensor_to_np
 
 RESTORE_DIR = os.path.join(FOLDERS["models"], "restore")
@@ -81,6 +84,7 @@ class RestoreSettings:
     detailed_damage_scan: bool = False
     deflicker: float = 0.5       # 0..1
     dust: float = 0.6            # 0..1
+    deep_specks: float = 0.0     # 🧹 0..1 repair the larger dust/dirt blobs too (opt-in)
     scratches: float = 0.5       # 0..1
     denoise: float = 0.5         # 0..1 (AI denoise strength)
     ai: bool = True              # use the AI clean-up step
@@ -88,12 +92,16 @@ class RestoreSettings:
     stability: float = 0.5       # temporal smoothing of the AI result
     model: str = "general"       # general | anime | classic
     sharpen: float = 0.0         # 0..1 post sharpening
+    detail_guard: float = 0.7    # 🛡 0..1 compare with the original: undo distortions, give back lost detail
     ff_pre: str = ""             # extra FFmpeg cleaning filters applied while decoding
     color_fix: str = "Off"       # 🎨 auto colour correction preset (colorfix.PRESETS)
     stabilize: bool = False      # automatic camera-shake removal (see stabilize.py)
     target_fps: str = ""         # "" = keep the original frame rate
     fps_method: str = "rife"
-    faces: float = 0.0           # face restoration strength (GFPGAN), 0 = off
+    faces: float = 0.4           # face restoration strength (GFPGAN), 0 = off - on by default
+    multiframe: float = 1.0      # 🎞 0..1 merge the lined-up neighbouring frames (real detail, less grain)
+    mf_window: int = 5           # 🎞 frames either side merged (whole-shot detail build-up, never across a cut)
+    deblur: float = 1.0          # 🔍 gentle de-blur of the merged frame before the AI (0 = off)
     logo: list = field(default_factory=list)   # 🚫 [x, y, w, h] logo / watermark box (source pixels), [] = none
     turbo: bool = False          # ⚡ Turbo upscale: compact AI at exactly the final size (about 3-4x faster)
     low_light: float = 0.0       # 🌙 low-light fix strength (dark frames brightened before the AI clean-up)
@@ -314,6 +322,29 @@ def _gray(x):
     return (0.299 * x[:, 0:1] + 0.587 * x[:, 1:2] + 0.114 * x[:, 2:3])
 
 
+def _range_pool(g, k):
+    """Local min and max of a (N,1,H,W) map over a k x k window (separable)."""
+    p = k // 2
+    hi = F.max_pool2d(F.max_pool2d(g, (1, k), 1, (0, p)), (k, 1), 1, (p, 0))
+    lo = -F.max_pool2d(F.max_pool2d(-g, (1, k), 1, (0, p)), (k, 1), 1, (p, 0))
+    return lo, hi
+
+
+def shot_window(buf, pos, radius, cut=False):
+    """🎞 Neighbours of buf[pos] within `radius` frames, from the same shot only.
+    buf: list of (frame, starts_new_shot). Returns [(distance, frame), ...]."""
+    nb = []
+    for k in range(1, radius + 1):
+        if cut or buf[pos][1] or pos - k < 0 or (k > 1 and buf[pos - k + 1][1]):
+            break
+        nb.append((-k, buf[pos - k][0]))
+    for k in range(1, radius + 1):
+        if pos + k >= len(buf) or buf[pos + k][1]:
+            break
+        nb.append((k, buf[pos + k][0]))
+    return nb
+
+
 def remove_dust(prev, cur, nxt, strength):
     """Temporal outlier removal. All (1,3,H,W) 0..1. Returns cleaned cur and mask fraction."""
     if strength <= 0:
@@ -323,14 +354,124 @@ def remove_dust(prev, cur, nxt, strength):
     dev = gc - 0.5 * (gp + gn)
     thr = 0.16 - 0.09 * strength                                       # stronger = catches fainter dust
     spot = (dev.abs() > thr) & agree
-    m = spot.float()
-    # dust specks are small: discard areas where too much changed (real events, flashes)
-    density = F.avg_pool2d(m, 15, stride=1, padding=7)
-    m = m * (density < 0.35).float()
+    # dust specks are small: areas where too much changed are real events (moving objects, flashes). Measured
+    # on the raw outliers so a moving object is not whittled down into dust-sized pieces first.
+    busy = (F.avg_pool2d(spot.float(), 15, stride=1, padding=7) >= 0.35).float()
+    busy = F.max_pool2d(busy, 15, stride=1, padding=7)
+    # motion-safe: something that moved is still found nearby in the frame before or after; a speck of dust is
+    # brighter (or darker) than everything around it in BOTH neighbours
+    k = max(9, int(round(gc.shape[-2] / 25)) | 1)
+    _, hi = _range_pool(torch.cat((gp, gn), 1).amax(1, keepdim=True), k)
+    lo, _ = _range_pool(torch.cat((gp, gn), 1).amin(1, keepdim=True), k)
+    margin = 0.5 * thr
+    spot = spot & ((gc > hi + margin) | (gc < lo - margin))
+    m = spot.float() * (1 - busy)
+    found = float(m.mean())
     m = F.max_pool2d(m, 3, stride=1, padding=1)                       # cover the speck's edge
     m = F.avg_pool2d(m, 3, stride=1, padding=1).clamp(0, 1)            # feather
     fill = 0.5 * (prev + nxt)
-    return cur * (1 - m) + fill * m, float(spot.float().mean())
+    return cur * (1 - m) + fill * m, found
+
+
+def _moved_here(g, neighbours, x, y, w, h, reach):
+    """True when the spot's contrast pattern is found again, shifted, in a neighbouring frame: a small object
+    moving fast. Dirt is in one frame only, so nothing with its shape and contrast is near it there."""
+    H, W = g.shape
+    p = 2
+    ty0, ty1, tx0, tx1 = max(0, y - p), min(H, y + h + p), max(0, x - p), min(W, x + w + p)
+    tpl = np.ascontiguousarray(g[ty0:ty1, tx0:tx1], np.float32)
+    amp = float(tpl.std())
+    if amp < 1e-3:
+        return False
+    sy0, sy1 = max(0, ty0 - reach), min(H, ty1 + reach)
+    sx0, sx1 = max(0, tx0 - reach), min(W, tx1 + reach)
+    th, tw = tpl.shape
+    for n in neighbours:
+        area = np.ascontiguousarray(n[sy0:sy1, sx0:sx1], np.float32)
+        ncc = cv2.matchTemplate(area, tpl, cv2.TM_CCOEFF_NORMED)
+        ncc[max(0, ty0 - sy0 - 2):ty0 - sy0 + 3, max(0, tx0 - sx0 - 2):tx0 - sx0 + 3] = -1   # not in place
+        by, bx = np.unravel_index(int(ncc.argmax()), ncc.shape)
+        if ncc[by, bx] < 0.8:
+            continue
+        found = float(area[by:by + th, bx:bx + tw].std())
+        if 0.5 * amp < found < 2.0 * amp:
+            return True
+    return False
+
+
+def repair_specks(prev, cur, nxt, strength):
+    """🧹 Deep speck repair: the larger blobs of dust and dirt that remove_dust leaves alone.
+
+    Each candidate is judged as a whole spot: it must be small, compact, brighter or darker than everything
+    around it in BOTH neighbouring frames (so it did not move there), and its surroundings must be calm (a
+    moving object produces outliers all around it). Accepted spots are filled from the neighbouring frames
+    where those agree, otherwise inpainted from the surrounding picture. Returns (cleaned, spots repaired)."""
+    if strength <= 0:
+        return cur, 0
+    H, W = cur.shape[-2:]
+    if min(H, W) < 24:
+        return cur, 0
+    gp, gc, gn = _gray(prev), _gray(cur), _gray(nxt)
+    thr = 0.14 - 0.07 * strength
+    dev = (gc - 0.5 * (gp + gn)).abs()
+    raw = dev > thr
+    k = max(9, int(round(H / 25)) | 1)
+    _, hi = _range_pool(torch.maximum(gp, gn), k)
+    lo, _ = _range_pool(torch.minimum(gp, gn), k)
+    margin = 0.5 * thr
+    outside = (gc > hi + margin) | (gc < lo - margin)
+    cand = (raw & outside)[0, 0].to(torch.uint8).cpu().numpy()
+    if not cand.any():
+        return cur, 0
+    raw_np = raw[0, 0].cpu().numpy()
+    agree_np = ((gp - gn).abs() < 0.06)[0, 0].cpu().numpy()
+    gc_np = gc[0, 0].cpu().numpy()
+    gp_np, gn_np = gp[0, 0].cpu().numpy(), gn[0, 0].cpu().numpy()
+    fill_np = (0.5 * (gp + gn))[0, 0].cpu().numpy()
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(cand, 8)
+    max_area = max(48, int(H * W * (0.0006 + 0.0014 * strength)))
+    max_side = max(8, int(H / 10))
+    keep = np.zeros((H, W), bool)
+    spots = 0
+    for i in range(1, count):
+        x, y, w, h, area = stats[i]
+        if area < 2 or area > max_area or w > max_side or h > max_side or area < 0.3 * w * h:
+            continue
+        if x < 2 or y < 2 or x + w > W - 2 or y + h > H - 2:
+            continue
+        # the calm-surroundings test: a ring around the spot with few other outliers
+        pad = max(w, h) + 3
+        y0, y1, x0, x1 = max(0, y - pad), min(H, y + h + pad), max(0, x - pad), min(W, x + w + pad)
+        comp = labels[y0:y1, x0:x1] == i
+        ring = ~cv2.dilate(comp.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+        if raw_np[y0:y1, x0:x1][ring].mean() > 0.04:
+            continue
+        # dirt hides what is around it; the repair must look like the spot's own surroundings, otherwise
+        # something real was there in this frame only (a flame, a glint) and putting the neighbours in adds a blob
+        g = gc_np[y0:y1, x0:x1]
+        around = float(np.median(g[ring]))
+        spot_dev = abs(float(g[comp].mean()) - around)
+        if abs(float(fill_np[y0:y1, x0:x1][comp].mean()) - around) > 0.5 * spot_dev:
+            continue
+        # a small object moving fast is found again a little further on in the frame before or after; a speck
+        # of dirt is in this frame only
+        if _moved_here(gc_np, (gp_np, gn_np), x, y, w, h, max(max_side, H // 8)):
+            continue
+        keep[y0:y1, x0:x1] |= comp
+        spots += 1
+    if not spots:
+        return cur, 0
+    grown = cv2.dilate(keep.astype(np.uint8), np.ones((3, 3), np.uint8))
+    temporal = torch.from_numpy((grown > 0) & agree_np).to(cur.device).view(1, 1, H, W)
+    out = torch.where(temporal, 0.5 * (prev + nxt), cur)
+    rest = ((grown > 0) & ~agree_np).astype(np.uint8)
+    if rest.any():                                    # neighbours disagree there: inpaint from the frame itself
+        img = (out[0].permute(1, 2, 0).clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
+        filled = cv2.inpaint(img, rest, 3, cv2.INPAINT_TELEA)
+        f = torch.from_numpy(filled).to(cur.device).permute(2, 0, 1)[None].float() / 255.0
+        out = torch.where(torch.from_numpy(rest > 0).to(cur.device).view(1, 1, H, W), f, out)
+    m = F.avg_pool2d(torch.from_numpy(grown.astype(np.float32)).to(cur.device).view(1, 1, H, W), 3, 1, 1)
+    return cur * (1 - m) + out * m, spots
 
 
 class ScratchTracker:
@@ -452,11 +593,15 @@ def analyse(info, device, log=print, samples=16, progress=None):
     if not noise:
         return {}, {}
     nz, ds, sc, fl, st = (float(np.median(v)) for v in (noise, dust, scratch, flick, sat))
+    # the motion-safe detector finds dust in only some sample spots, so the median is often 0 on a dusty film:
+    # use how often dust is found as well as how much
+    dusty = float(np.mean([d > 0 for d in dust])) if dust else 0.0
     rec = dict(
         denoise=float(np.clip((nz - 0.01) / 0.05, 0.15, 1.0)),
-        dust=float(np.clip(ds * 4000, 0.0, 1.0)),
+        dust=float(np.clip(max(ds * 4000, 0.4 if dusty >= 0.25 else 0.0), 0.0, 1.0)),
         scratches=0.7 if sc > 0 else 0.0,
         deflicker=float(np.clip(fl * 60, 0.0, 1.0)),
+        multiframe=1.0,
     )
     dark = float(np.median(lum)) if lum else 0.5
     if dark < 0.30:                       # 🌙 a dark film: the low-light fix is switched on automatically
@@ -567,8 +712,10 @@ class Restorer:
         s = self.s
         x = self.lowlight(cur, getattr(s, "low_light", 0.0), cut) if getattr(self, "lowlight", None) else cur
         x = self.deflick(x, s.deflicker, cut)
+        self._toned = x                       # 🛡 reference for the detail guard (before dust/scratch repair)
         if detailed is None:
             x, _ = remove_dust(prev, x, nxt, s.dust)
+            x, _ = repair_specks(prev, x, nxt, getattr(s, "deep_specks", 0.0))
             x, _ = self.scratch(x, s.scratches)
         else:
             mask, replacement, columns = detailed
@@ -578,6 +725,7 @@ class Restorer:
                 m = torch.from_numpy(mask > 0).to(x.device).view(1, 1, *mask.shape)
                 fill = torch.from_numpy(replacement).to(x.device).permute(2, 0, 1).unsqueeze(0).float() / 255.0
                 x = torch.where(m, (before_dust + fill - cur).clamp(0, 1), x)
+            x, _ = repair_specks(prev, x, nxt, getattr(s, "deep_specks", 0.0))
             x, _ = self.scratch(x, s.scratches)
             if s.scratches > 0 and np.any(columns):
                 mask_cols = torch.from_numpy(columns > 0).to(x.device)
@@ -625,8 +773,8 @@ class Restorer:
             out += [y[j:j + 1] for j in range(y.shape[0])]
         return out
 
-    def _post(self, x, y, cut):
-        """Temporal stabilisation + sharpening (sequential)."""
+    def _post(self, x, y, cut, guard_ref=None):
+        """Temporal stabilisation + detail guard + sharpening (sequential)."""
         s = self.s
         H, W = self.out_size
         gi = _gray(x)
@@ -636,7 +784,16 @@ class Restorer:
             still = torch.exp(-(gi - self.prev_in).abs() / 0.02)
             still = F.avg_pool2d(still, 5, stride=1, padding=2) * float(s.stability) * 0.8
             y = y * (1 - still) + self.prev_out * still
+        if guard_ref is not None:
+            ref, prev, nxt, damage = guard_ref
+            y, frac = detail_guard.guard(y, ref, prev, nxt, damage, float(getattr(s, "detail_guard", 0) or 0))
+            self.guard_frames = getattr(self, "guard_frames", 0) + 1
+            if frac > 0.002:
+                self.guard_repaired = getattr(self, "guard_repaired", 0) + 1
         self.prev_out, self.prev_in = y, gi
+        mf = float(getattr(s, "multiframe", 0) or 0)
+        if mf > 0 and self.net is not None:     # the film's own fine texture instead of the AI's
+            y = multiframe.texture(y, x, 0.6 * mf)
         if s.sharpen > 0:   # unsharp mask
             blur = F.avg_pool2d(F.pad(y, (2, 2, 2, 2), mode="replicate"), 5, stride=1)
             y = (y + float(s.sharpen) * 1.2 * (y - blur)).clamp(0, 1)
@@ -645,11 +802,39 @@ class Restorer:
     @torch.inference_mode()
     def restore_batch(self, jobs):
         """jobs: list of (prev, cur, nxt, cut). Returns restored frames in order."""
-        xs = [self._pre(*j) for j in jobs]
+        strength = float(getattr(self.s, "detail_guard", 0) or 0)
+        xs, refs = [], []
+        for j in jobs:
+            x = self._pre(*j)
+            xs.append(x)
+            if strength > 0:
+                toned = getattr(self, "_toned", None)
+                toned = j[1] if toned is None or toned.shape != x.shape else toned
+                prev = None if j[0] is j[1] else j[0]
+                nxt = None if j[2] is j[1] else j[2]
+                refs.append((toned, prev, nxt, detail_guard.damage_mask(x, toned)))
+            else:
+                refs.append(None)
+        mf = float(getattr(self.s, "multiframe", 0) or 0)
+        if mf > 0:      # after the damage map, so the merge is not mistaken for a dust repair
+            wide = getattr(self, "_wide", None) or {}
+            db = float(getattr(self.s, "deblur", 0) or 0) * min(1.0, mf)
+            if getattr(self.s, "model", "") == "anime":
+                db = 0.0                           # clean line art would only get halos
+            out = []
+            for x, j in zip(xs, jobs):
+                nb = wide.get(id(j[1]))
+                if nb is None:
+                    nb = [(-1, None if j[0] is j[1] else j[0]), (1, None if j[2] is j[1] else j[2])]
+                f = multiframe.fuse_many(x, nb, mf)
+                if db > 0 and f is not x:          # only a merged (grain-cleaned) frame is de-blurred
+                    f = multiframe.deblur(f, db)
+                out.append(f)
+            xs = out
         if self.colorizer is not None:
             xs = self._colourize(xs, [j[3] for j in jobs])
         ys = self._ai(xs)
-        return [self._post(x, y, j[3]) for x, y, j in zip(xs, ys, jobs)]
+        return [self._post(x, y, j[3], r) for x, y, j, r in zip(xs, ys, jobs, refs)]
 
     def restore_frame(self, prev, cur, nxt, cut):
         return self.restore_batch([(prev, cur, nxt, cut)])[0]
@@ -710,6 +895,11 @@ class Restorer:
                 rq.put(None)
         threading.Thread(target=rd, daemon=True).start()
         buf, pos, written, eof = [], 0, 0, False   # buf[pos] = next frame to restore
+        R = 1
+        if float(getattr(self.s, "multiframe", 0) or 0) > 0:
+            R = max(1, min(8, int(getattr(self.s, "mf_window", 1) or 1)))
+            if getattr(self.s, "turbo", False):
+                R = min(R, 2)                      # ⚡ Turbo: a smaller window keeps it fast
         thumbs = {}
         try:
             while True:
@@ -734,8 +924,9 @@ class Restorer:
                             buf.append((t, det.is_cut_small(sm[k])))
                 outs = []
                 jobs, slots = [], []          # frames needing restoration this round
-                # a frame can be restored once its next neighbour is known (or at the end)
-                while pos < len(buf) and (pos + 1 < len(buf) or eof):
+                self._wide = {}
+                # a frame can be restored once its next neighbours are known (or at the end)
+                while pos < len(buf) and (pos + R < len(buf) or eof):
                     c, cut = buf[pos]
                     first = pos == 0 and written == 0 and not outs
                     cut = cut or first
@@ -745,6 +936,8 @@ class Restorer:
                         nxt = c if ncut else n
                     else:
                         nxt = c
+                    if R > 1:                 # 🎞 whole-shot window: the same shot only
+                        self._wide[id(c)] = shot_window(buf, pos, R, cut)
                     if damage_map is None and gate.decide(acc.gray_np(thumbs[id(c)]), cut) == acc.DUP and (last_y is not None or jobs):
                         outs.append(None)                # repeated frame -> reuse the previous result
                     else:
@@ -760,6 +953,7 @@ class Restorer:
                 if jobs:
                     for k, y in zip(slots, self.restore_batch(jobs)):
                         outs[k] = y
+                self._wide = None
                 for k in range(len(outs)):            # fill repeats with the frame before them
                     if outs[k] is None:
                         outs[k] = outs[k - 1] if k > 0 else last_y
@@ -768,11 +962,11 @@ class Restorer:
                     src = buf[pos - 1][0]
                     live(lambda: tensor_to_np(src), lambda: tensor_to_np(last_y),
                          frame=start + written + len(outs))
-                if pos > 1:                       # keep one frame of history
-                    for t, _ in buf[:pos - 1]:
+                if pos > R:                       # keep R frames of history (one without the wide merge)
+                    for t, _ in buf[:pos - R]:
                         thumbs.pop(id(t), None)
-                    buf = buf[pos - 1:]
-                    pos = 1
+                    buf = buf[pos - R:]
+                    pos = R
                 if outs:
                     y = torch.cat(outs, 0)
                     arr = (y.clamp(0, 1) * 255 + 0.5).to(torch.uint8).permute(0, 2, 3, 1).cpu().numpy()
@@ -939,6 +1133,9 @@ class Restorer:
             done += self._segment(info, st, n, part, encoder, bitrate, done, info.frames, t0)
             open(part + ".done", "w").close()
         self.progress(stage="Finishing", fraction=1.0)
+        if getattr(self, "guard_frames", 0):
+            self.log(f"🛡 Detail guard: {getattr(self, 'guard_repaired', 0)} of {self.guard_frames} frames had "
+                     f"distorted areas put back from the original (dust and scratch repairs kept).")
         fio.mux_final(files, source, output_path, s.output_format, os.path.join(parts, "list.txt"),
                       audio_mode, stereo=False)   # audio/subtitles always from the original
         from .framerate import slow_factor

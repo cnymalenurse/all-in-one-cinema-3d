@@ -21,7 +21,8 @@ class RestorePage(JobPage):
     START = "🧹   Restore"
     DONE_LABEL = "Restoration finished!"
     SUFFIX = "Restored"
-    NEXT_OPTIONS = ("color", "3d")
+    STEP = "restore"
+    NEXT_OPTIONS = ("upscale", "color", "3d")
     MAX_GB = MAX_SIZE_GB
     DEFAULT_GB = 4.0          # recommended for Restore (see gui.RECOMMENDED_GB)
 
@@ -88,7 +89,7 @@ class RestorePage(JobPage):
         ctk.CTkSegmentedButton(f, values=["Keep original size", "Full HD 1080p", "2K 1440p", "4K 2160p"],
                                variable=self.up_var, selected_color=self.ACCENT,
                                selected_hover_color=self.HOVER).grid(row=6, column=1, sticky="w")
-        self.faces_var = ctk.DoubleVar(value=getattr(s, "faces", 0.0))
+        self.faces_var = ctk.DoubleVar(value=getattr(s, "faces", 0.4))
         self.slider_row(f, 9, "😊 Face restoration", 'Finds faces and sharpens them with the free GFPGAN v1.4 AI: eyes, teeth and skin come back clearly in soft or old video. Strength mixes the result with the original so faces stay natural (40-60% recommended). Faces smaller than 40 pixels are left alone. Slower when many faces are on screen.', self.faces_var, 0, 1, "{:.0%}")
         self.stab = ctk.DoubleVar(value=s.stability)
         self.slider_row(f, 7, "Temporal stability", "Keeps still areas steady between frames so restored "
@@ -121,6 +122,29 @@ class RestorePage(JobPage):
         info_icon(detail, "Scans every frame before restoration. Maps motion-matched dust candidates "
                           "and persistent vertical lines by scene. Takes extra time and temporary disk space. "
                           "Detection is not perfect and can miss damage or alter real detail.").pack(side="left", padx=4)
+        self.guard_var = ctk.DoubleVar(value=getattr(s, "detail_guard", 0.7))
+        self.slider_row(f, 13, "🛡 Detail guard", "Compares every restored frame with the original. Where the "
+                        "clean-up bent or smeared shapes, or wiped away real fine detail, the original's detail is "
+                        "put back. Spots that Restore repaired on purpose (dust, specks, scratches) are left alone, "
+                        "and only detail that is also in the next or previous frame comes back - dust, dirt and "
+                        "grain only last one frame, so they don't. Only brightness detail is corrected, colours "
+                        "are kept. 0% = off, 70% recommended.", self.guard_var, 0, 1, "{:.0%}")
+        self.specks_var = ctk.DoubleVar(value=getattr(s, "deep_specks", 0.0))
+        self.mf_var = ctk.DoubleVar(value=getattr(s, "multiframe", 1.0))
+        self.slider_row(f, 15, "🎞 Multi-frame detail", "Lines up the frames just before and after with this "
+                        "one (following the movement) and merges them where they show the same thing. Film grain "
+                        "is different in every frame and cancels out; the real picture is the same and stays - "
+                        "so the AI gets a cleaner, more detailed picture, and after the AI the film's own fine "
+                        "texture is put back in place of the texture the AI invents. Areas that changed keep this "
+                        "frame only (no ghosting), and scene cuts are respected. About 40 ms extra per frame. "
+                        "100% recommended, 0% = off.", self.mf_var, 0, 1, "{:.0%}")
+        self.slider_row(f, 14, "🧹 Deep speck repair", "Also repairs the bigger blobs of dust and dirt that "
+                        "Dust & specks leaves alone. Each spot is checked as a whole: it must be small, appear in "
+                        "this frame only (not found again a little further on, like a small moving object), and "
+                        "have calm surroundings. It is filled from the frames before and after, or painted in "
+                        "from the picture around it where those differ. Works with the automatic plan too. "
+                        "0% = off, 70-100% for dusty films. Can occasionally remove a one-frame flash or "
+                        "spark.", self.specks_var, 0, 1, "{:.0%}")
         self._toggle()
         self.output_card(left, 3, [("color", "Colorize it (black & white films)"),
                                    ("3d", "Convert it to 3D")])
@@ -219,6 +243,9 @@ class RestorePage(JobPage):
             auto=bool(self.auto_var.get()), ai=bool(self.ai_var.get()), upscale=up,
             detailed_damage_scan=bool(self.detailed_damage_var.get()),
             stabilize=bool(self.stab_var.get()), faces=round(self.faces_var.get(), 2),
+            detail_guard=round(self.guard_var.get(), 2),
+            deep_specks=round(self.specks_var.get(), 2),
+            multiframe=round(self.mf_var.get(), 2),
             logo=list(getattr(self, "logo_box", []) or []),
             stability=round(self.stab.get(), 2), output_format=self.fmt_var.get().lower(),
             target_size_gb=round(self.size_var.get(), 1),
@@ -289,6 +316,7 @@ class UpscalePage(JobPage):
     START = "⬆   Upscale & Clean"
     DONE_LABEL = "Upscaling finished!"
     SUFFIX = "Upscaled"
+    STEP = "upscale"
     NEXT_OPTIONS = ("color", "3d")
     MAX_GB = MAX_SIZE_GB
     DEFAULT_GB = 5.0
@@ -366,10 +394,16 @@ class UpscalePage(JobPage):
         self.dn = ctk.DoubleVar(value=s.get("denoise", 0.5))
         self.slider_row(f, 2, "AI denoise", "Blend between Real-ESRGAN's strong- and weak-denoise models. "
                         "Lower keeps more natural grain.", self.dn, 0, 1, "{:.0%}")
-        self.ufaces = ctk.DoubleVar(value=s.get("faces", 0.0))
+        self.ufaces = ctk.DoubleVar(value=s.get("faces", 0.4))
         self.slider_row(f, 5, "😊 Face restoration", 'Finds faces and sharpens them with the free GFPGAN v1.4 AI: eyes, teeth and skin come back clearly in soft or old video. Strength mixes the result with the original so faces stay natural (40-60% recommended). Faces smaller than 40 pixels are left alone. Slower when many faces are on screen.', self.ufaces, 0, 1, "{:.0%}")
         self.sharp = ctk.DoubleVar(value=s.get("sharpen", 0.2))
         self.slider_row(f, 3, "Sharpen", "Extra unsharp-mask sharpening after scaling.", self.sharp, 0, 1, "{:.0%}")
+        self.umf = ctk.DoubleVar(value=s.get("multiframe", 1.0))
+        self.slider_row(f, 7, "🎞 Multi-frame detail", "Lines up the frames just before and after with this one "
+                        "and merges them where they show the same thing: grain cancels out, real detail stays, "
+                        "and the film's own fine texture replaces the texture the AI would invent. No ghosting on "
+                        "movement; scene cuts are respected. About 40 ms extra per frame. 100% recommended.",
+                        self.umf, 0, 1, "{:.0%}")
 
         from .framerate import FPS_CHOICES, METHODS
         fr = Card(left, "Frame rate (smoother motion)", step=3)
@@ -500,7 +534,7 @@ class UpscalePage(JobPage):
             return self.apply_size(copy.copy(s), row)      # 💾 🤖 this video's recommended size
         s2 = copy.copy(s)
         s2.upscale, s2.target_fps, s2.fps_method = o["upscale"], o["target_fps"], o["fps_method"]
-        for k in ("model", "denoise", "sharpen", "ff_pre", "faces"):      # set by ✨ One-click fix
+        for k in ("model", "denoise", "sharpen", "ff_pre", "faces", "multiframe"):      # set by ✨ One-click fix
             if k in o:
                 setattr(s2, k, o[k])
         if "model" in o:
@@ -620,7 +654,8 @@ class UpscalePage(JobPage):
         for row, r in res:
             row.up_override = dict(upscale=r["upscale"], target_fps=r["target_fps"], fps_method=r["fps_method"],
                                    label=r["label"], model=r["model"], denoise=r["denoise"], sharpen=r["sharpen"],
-                                   ff_pre=self._ff_from(r["flags"], r["ff_denoise"]), faces=r.get("faces", 0.0))
+                                   ff_pre=self._ff_from(r["flags"], r["ff_denoise"]), faces=r.get("faces", 0.0),
+                                   multiframe=r.get("multiframe", 1.0))
             row.set_status(r["label"], self.ACCENT)
         if quiet:
             return
@@ -630,6 +665,7 @@ class UpscalePage(JobPage):
         self.dn.set(r["denoise"])
         self.sharp.set(r["sharpen"])
         self.ufaces.set(float(r.get("faces", 0.0)))
+        self.umf.set(float(r.get("multiframe", 1.0)))
         self.den_var.set(r["ff_denoise"])
         for k, v in r["flags"].items():
             if k in self.flags:
@@ -689,13 +725,14 @@ class UpscalePage(JobPage):
         from .hdr import PEAKS
         s.hdr = PEAKS.get(self.hdr_var.get(), 0)
         s.faces = round(self.ufaces.get(), 2)
+        s.multiframe = round(self.umf.get(), 2)
         s.turbo = bool(self.turbo_var.get()) if hasattr(self, "turbo_var") else False
         return s
 
     def save_settings(self):
         super().save_settings()
         d = self.app.settings_extra.get(self.KEY, {})
-        d.update(enh_preset=self.preset_var.get(), hdr_choice=self.hdr_var.get(), faces=round(self.ufaces.get(), 2), ff_denoise=self.den_var.get(), fps_choice=self.fps_var.get(), fps_custom=self.fps_custom.get(),
+        d.update(enh_preset=self.preset_var.get(), hdr_choice=self.hdr_var.get(), faces=round(self.ufaces.get(), 2), multiframe=round(self.umf.get(), 2), ff_denoise=self.den_var.get(), fps_choice=self.fps_var.get(), fps_custom=self.fps_custom.get(),
                  **{"ff_" + k: bool(v.get()) for k, v in self.flags.items()})
         self.app.settings_extra[self.KEY] = d
 

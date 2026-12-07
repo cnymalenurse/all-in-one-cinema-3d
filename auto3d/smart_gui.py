@@ -19,7 +19,7 @@ def apply_all(app, a):
     """Set the recommended settings on every tab's controls."""
     from .smart import for_tab
     done = []
-    for key in ("allinone", "restore", "color", "upscale", "audio"):
+    for key in ("allinone", "restore", "upscale", "color", "audio"):
         try:
             page = app.get_page(key)
             mode = getattr(page, "automatic_settings_var", None)
@@ -83,7 +83,7 @@ class SmartReport(ctk.CTkToplevel):
                                                                                          pady=2)
         ctk.CTkFrame(c, height=8, fg_color="transparent").pack()
         c = card("Every tab's best settings for this video")
-        for key in ("allinone", "restore", "color", "upscale", "audio", "3d"):
+        for key in ("allinone", "restore", "upscale", "color", "audio", "3d"):
             _, w = for_tab(key, a, vram(app))
             ctk.CTkLabel(c, text=f"{TAB_NAMES[key]}:  " + " ".join(w), text_color=MUTED, wraplength=740,
                          justify="left", font=ctk.CTkFont(size=12)).pack(anchor="w", padx=16, pady=2)

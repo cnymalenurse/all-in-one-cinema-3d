@@ -108,12 +108,13 @@ def cli(argv):
         if "fps" in k:
             print(f"\r{k['frame']}/{k['total']}  {k['fps']:.1f} fps  ETA {_dhms(k['eta'])}   ",
                   end="", flush=True)
-    tag = {"normal": "3D", "cinema": "3D Cinema", "popout": "3D PopOut"}[s.preset]
     for src in a.inputs:
         base = os.path.splitext(os.path.basename(src))[0]
         from .config import MULTIVIEW
-        name = (f"{base} ({tag} glasses-free)_{FORMATS[s.output_format][1]}" if s.output_format in MULTIVIEW
-                else f"{base} ({tag} {FORMATS[s.output_format][1]})")
+        from .engines import name_3d, step_name
+        lay = FORMATS[s.output_format][1]
+        name = (f"{step_name(base, '3d')} (glasses-free)_{lay}" if s.output_format in MULTIVIEW
+                else name_3d(base, s.preset, lay))
         out = os.path.join(a.output_dir or os.path.dirname(os.path.abspath(src)), f"{name}.{s.container}")
         Converter(s, log=lambda m: print("\n" + m), progress=prog).convert(src, out)
 

@@ -5,12 +5,89 @@ import customtkinter as ctk
 from .tutorial import ACCENT, BG, BORDER, CARD, CARD_2, MUTED, TEXT
 
 NOTES = {
+    "1.6.9": [
+        ("⚡ Test & tune runs first", "At the first start (and after a hardware change) Test & tune opens right "
+                                     "away, stays in front and finishes before anything else can start; the "
+                                     "other startup windows wait for it. A ✓ Close button appears when it is done."),
+        ("🎯 Uses the tested settings", "The saved test results (batch size, encoder order, frames buffered) are "
+                                       "used at every start, and the depth model is now always one of the three "
+                                       "standard 3D models (a special metric model was picked before)."),
+    ],
+    "1.6.8": [
+        ("📁 Choose where the finished video goes", "On every step tab, right after you add a video a popup asks "
+                                                    "which folder the finished video should be saved to (Browse, "
+                                                    "Same folder as the video, or type a folder) - before any "
+                                                    "processing starts, so you can always find it later."),
+        ("🏷 Colorize file names", "Step 3 now saves as 'Movie C.mp4' (title, then the step letter), like the "
+                                  "other steps."),
+    ],
+    "1.6.7": [
+        ("🖥 Bigger live preview windows", "Every step's live preview / compare window now opens at 62.5% of your "
+                                          "screen, centred (still resizable, and F11 for full screen). In Colorize "
+                                          "the live picture now grows to fill its window."),
+    ],
+    "1.6.6": [
+        ("🎞 Whole-shot detail", "Restore and Upscale now gather detail from up to 5 frames either side (same shot "
+                                "only) and then gently de-blur: in tests real detail rose from 77% to 80% on normal "
+                                "film and from 67% to 73% on soft film. Merging is also safer at scene cuts the cut "
+                                "finder misses."),
+        ("🏷 Step letters in file names", "Each step adds its letter after the movie title, so every result can stay "
+                                         "in the same folder: Restore R, Upscale U, Colorize C, Audio A, 3D 3D - e.g. "
+                                         "'Movie R U C A 3D (FSBS).mkv'. All-in-One still adds (Remastered)."),
+    ],
+    "1.6.5": [
+        ("🎞 Multi-frame detail - more real detail", "Restore and Upscale now line up the frames just before and "
+                                                    "after each frame (following the movement) and merge them where "
+                                                    "they show the same thing: film grain cancels out and real detail "
+                                                    "stays, and after the AI the film's own fine texture replaces the "
+                                                    "texture the AI would invent. Tested on true 1080p film: real fine "
+                                                    "detail 0.69 → 0.76, SSIM 0.895 → 0.924. Moving areas and scene "
+                                                    "cuts keep the current frame only - no ghosting. On automatically "
+                                                    "(100%); about 40 ms extra per DVD frame.", None),
+        ("😊 Face restoration on by default", "Face restoration (40%) is now on automatically for live action on "
+                                              "the Restore and Upscale tabs and in automatic mode, at every "
+                                              "resolution. Lower or switch it off with the 😊 slider.", None),
+        ("😊 Better faces", "The face AI now runs in full precision (a one-time ~330 MB copy is made locally): no "
+                           "more flat, darker faces, black & white faces stay grey (no pink tint), and the restored "
+                           "face keeps the original brightness and contrast.", None),
+        ("🔍 Automatic upscaling stays with Real-ESRGAN General", "Tested against x4plus on real film: x4plus "
+                                                                 "invents texture (e.g. false stripes on cloth), so "
+                                                                 "automatic mode keeps General + multi-frame detail.",
+         None),
+    ],
+    "1.6.4": [
+        ("⚡ Test & tune tells you when it is done", "While ⚡ Test & tune this PC runs, a moving box shows it "
+                                                      "is still working (time so far and the current step). When it "
+                                                      "finishes, a message box and the finish sound say the tests are "
+                                                      "complete and show where the results were saved.", None),
+    ],
+    "1.6.3": [
+        ("🧹 Deep speck repair", "Restore can now also repair the bigger blobs of dust and dirt that were "
+                                "left behind. Each spot is checked as a whole, filled from the frames "
+                                "before and after, or painted in from the picture around it - moving "
+                                "objects are recognised and left alone. Turn it up on the Restore tab. "
+                                "The automatic plan also no longer turns dust repair off on dusty films.", None),
+    ],
+    "1.6.2": [
+        ("🛡 Restore keeps faces and detail", "Dust & specks no longer mistakes moving people and objects for dust, "
+                                            "which caused smeared, blobby frames. The new Detail guard compares "
+                                            "each restored frame with the original and puts back shapes and texture "
+                                            "the clean-up distorted or lost - without bringing back dust, dirt or "
+                                            "scratches.", None),
+    ],
     "1.6.1": [
         ("💓 Colours going bright / dull", "🩺 Check & repair colours now finds colours that keep pulsing bright, "
                                           "dull, bright while the film plays, and holds each part's colour strength "
                                           "steady - the hue, brightness and detail stay. 🤖 Auto repair keeps it by "
                                           "itself; the editor recognises a pulsing area you highlight.",
          "help:colourqc"),
+        ("⏱ A timer window on every tab", "Restore, Upscale, All-in-One, Audio and 3D now open a progress window "
+                                         "with the time used, an estimated countdown and the average speed (fps) "
+                                         "- also for steps that do not report frames.", None),
+        ("🔔 Finished alerts everywhere", "Every tab shows a popup and plays a sound when its job is finished - "
+                                         "and an error sound when something went wrong.", None),
+        ("① Restore → ② Upscale → ③ Colorize", "The step tabs are now in this order: clean up, make it sharper, "
+                                              "then add colour.", None),
     ],
     "1.6.0": [
         ("🧠 A learning engine on every tab", "Restore, Upscale, Audio, All-in-One, 3D and the Final step now learn "

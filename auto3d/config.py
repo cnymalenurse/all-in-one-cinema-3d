@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field, asdict
 
 APP_NAME = "All In One Cinema 3D Deluxe"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.9"
 FREE_NOTICE = ("🆓 This program is FREE of charge. It must never be bought or sold - if anyone asked you to pay "
                "for it, you were cheated.")
 HEAVY_NOTICE = ("⚠ This program is resource heavy: it uses the graphics card, processor, memory and disk to the full "

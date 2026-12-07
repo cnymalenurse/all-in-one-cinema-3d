@@ -15,6 +15,20 @@ TABS = {             # key: (name, settings class, engine, file-name suffix)
 }
 ALIASES = {"color": "colorize", "colour": "colorize", "3D": "3d", "aio": "allinone", "all-in-one": "allinone",
            "sound": "audio"}
+# 🏷 the step letter added to the end of the movie title, so every step's result can sit in the same folder:
+# Movie.mp4 -> Movie R.mp4 -> Movie R U.mp4 -> Movie R U C.mp4 -> Movie R U C A.mp4 -> Movie R U C A 3D (FSBS).mkv
+LETTERS = {"restore": "R", "upscale": "U", "colorize": "C", "audio": "A", "3d": "3D"}
+
+
+def step_name(base, tab):
+    """'Movie' -> 'Movie R' (restore), 'Movie U' (upscale), ... 'Movie 3D' (3D)."""
+    return f"{base} {LETTERS[key(tab)]}"
+
+
+def name_3d(base, preset, layout):
+    """'Movie 3D (FSBS)', 'Movie 3D (Cinema FSBS)', 'Movie 3D (PopOut HOU)'."""
+    kind = {"cinema": "Cinema ", "popout": "PopOut "}.get(preset, "")
+    return f"{step_name(base, '3d')} ({kind}{layout})"
 
 
 def key(tab):
@@ -58,10 +72,11 @@ def out_path(tab, src, settings, out_dir=""):
     base = os.path.splitext(os.path.basename(src))[0]
     if k == "3d":
         from .config import FORMATS
-        tag = {"normal": "3D", "cinema": "3D Cinema", "popout": "3D PopOut"}.get(settings.preset, "3D")
         lay = FORMATS.get(settings.output_format, ("", "SBS"))[1]
-        return os.path.join(folder, f"{base} ({tag} {lay}).{settings.container}")
+        return os.path.join(folder, f"{name_3d(base, settings.preset, lay)}.{settings.container}")
     fmt = getattr(settings, "output_format", "mp4") or "mp4"
+    if k in LETTERS:
+        return os.path.join(folder, f"{step_name(base, k)}.{fmt}")
     return os.path.join(folder, f"{base} ({TABS[k][3]}).{fmt}")
 
 

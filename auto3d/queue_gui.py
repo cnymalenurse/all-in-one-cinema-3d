@@ -16,9 +16,9 @@ from .tutorial import ACCENT, BG, BORDER, CARD, CARD_2, GOOD, MUTED, TEXT, info_
 BAD = "#ef4444"
 VIDEO_EXT = (".mp4", ".mkv", ".avi", ".mov", ".m4v", ".wmv", ".ts", ".m2ts", ".webm", ".mpg", ".mpeg", ".vob")
 BUILTIN = {
-    "Full remaster: Restore → Colorize → Upscale → Audio 5.1 → 3D": (["restore", "color", "upscale", "audio", "3d"],
+    "Full remaster: Restore → Upscale → Colorize → Audio 5.1 → 3D": (["restore", "upscale", "color", "audio", "3d"],
                                                                       True),
-    "B&W classic: Restore → Colorize → Upscale → 3D": (["restore", "color", "upscale", "3d"], True),
+    "B&W classic: Restore → Upscale → Colorize → 3D": (["restore", "upscale", "color", "3d"], True),
     "Old colour film: Restore → Upscale → 3D": (["restore", "upscale", "3d"], True),
     "Restore + Upscale (no 3D)": (["restore", "upscale"], True),
     "Just 3D": (["3d"], True),

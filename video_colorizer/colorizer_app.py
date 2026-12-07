@@ -222,9 +222,11 @@ class LiveVideoPreview(tk.Toplevel):
         super().__init__(parent)
         self.frame_buffer = frame_buffer
         self.title("Live video colorization")
-        width = min(972, max(1, self.winfo_screenwidth() - 80))
-        height = min(702, max(1, self.winfo_screenheight() - 96))
-        self.geometry("{}x{}".format(width, height))
+        screen_width, screen_height = self.winfo_screenwidth(), self.winfo_screenheight()
+        width = max(1, screen_width * 5 // 8)          # 62.5 % of the screen, like the other steps
+        height = max(1, screen_height * 5 // 8)
+        self.geometry("{}x{}+{}+{}".format(width, height, (screen_width - width) // 2,
+                                           (screen_height - height) // 2))
         self.current_frame = None
         self.tick_id = None
         self.configure(bg="#0d0f14")
@@ -288,10 +290,12 @@ class LiveVideoPreview(tk.Toplevel):
             self._draw_frame()
 
     def _draw_frame(self):
-        image = self.current_frame.copy()
-        image.thumbnail((max(1, self.image_label.winfo_width() - 4),
-                         max(1, self.image_label.winfo_height() - 4)),
-                        Image.Resampling.LANCZOS)
+        image = self.current_frame
+        box_w = max(1, self.image_label.winfo_width() - 4)
+        box_h = max(1, self.image_label.winfo_height() - 4)
+        scale = min(box_w / image.width, box_h / image.height)
+        image = image.resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))),
+                             Image.Resampling.LANCZOS)
         self.photo = ImageTk.PhotoImage(image, master=self.image_label)
         self.image_label.configure(image=self.photo, text="")
 
@@ -807,6 +811,10 @@ class ComparisonDiagnosticsWindow(tk.Toplevel):
         self.preview_labels = []
         self.preview_status = tk.StringVar()
         self.preview_time = tk.DoubleVar(value=0.0)
+        self.comparison_mode = tk.StringVar(value="side")
+        self.wipe_position = tk.DoubleVar(value=50.0)
+        self.wipe_images = [None, None]
+        self.wipe_photo = None
         controls = tk.Frame(self, bg="#0d0f14")
         controls.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
         for label, path in (("Play original", input_path), ("Play colorized video", output_path)):
@@ -816,18 +824,38 @@ class ComparisonDiagnosticsWindow(tk.Toplevel):
                  bg="#0d0f14", fg="#8b91a5").pack(side="left")
         tk.Button(controls, text="Close", command=self.destroy,
                   bg="#262b3a", fg="white", padx=12, pady=8).pack(side="right")
-        tk.Label(self, text="Still-frame comparison - use the slider to compare the same time in both videos.",
+        tk.Label(self, text="Still-frame comparison - choose a view, then seek to the same time in both videos.",
                  bg="#0d0f14", fg="#e8eaf0").pack(padx=14, pady=(12, 0))
-        row = tk.Frame(self, bg="#0d0f14")
-        row.pack(fill="x", padx=14, pady=12)
+        modes = tk.Frame(self, bg="#0d0f14")
+        modes.pack(fill="x", padx=16)
+        for value, label in (("side", "Side by side"), ("wipe", "Before / after wipe")):
+            tk.Radiobutton(modes, text=label, variable=self.comparison_mode, value=value,
+                           command=self.change_comparison_mode, bg="#0d0f14", fg="#e8eaf0",
+                           selectcolor="#262b3a", activebackground="#0d0f14",
+                           activeforeground="#e8eaf0").pack(side="left", padx=(0, 12))
+        self.preview_row = tk.Frame(self, bg="#0d0f14")
+        self.preview_row.pack(fill="x", padx=14, pady=12)
         for label, path in (("Original", input_path), ("Colorized output", output_path)):
-            card = tk.Frame(row, bg="#161922", padx=8, pady=8)
+            card = tk.Frame(self.preview_row, bg="#161922", padx=8, pady=8)
             card.pack(side="left", expand=True, fill="both", padx=5)
             tk.Label(card, text=label, bg="#161922", fg="#e8eaf0").pack()
             preview = tk.Label(card, text="Loading preview...", bg="#161922", fg="#e8eaf0")
             preview.pack(pady=6)
             self.preview_labels.append(preview)
             self.captures.append(VideoColorizer._open_capture(path))
+        self.wipe_panel = tk.Frame(self, bg="#0d0f14")
+        tk.Label(self.wipe_panel, text="Original on left | Colorized on right",
+                 bg="#0d0f14", fg="#e8eaf0").pack()
+        self.wipe_label = tk.Label(self.wipe_panel, bg="#161922", fg="#e8eaf0")
+        self.wipe_label.pack(pady=4)
+        self.wipe_label.bind("<Button-1>", self.move_wipe)
+        self.wipe_label.bind("<B1-Motion>", self.move_wipe)
+        self.wipe_slider = ttk.Scale(self.wipe_panel, from_=0, to=100,
+                                     variable=self.wipe_position, orient="horizontal",
+                                     command=self.render_wipe)
+        self.wipe_slider.pack(fill="x", padx=60, pady=(0, 4))
+        tk.Label(self.wipe_panel, text="Drag the divider or use the slider to compare.",
+                 bg="#0d0f14", fg="#8b91a5").pack()
         durations = []
         self.preview_fps = []
         for cap in self.captures:
@@ -837,14 +865,14 @@ class ComparisonDiagnosticsWindow(tk.Toplevel):
             if valid:
                 durations.append(max(0.0, (count - 1) / fps))
         self.preview_duration = min(durations, default=0.0)
-        timeline = tk.Frame(self, bg="#0d0f14")
-        timeline.pack(fill="x", padx=16, pady=(0, 8))
-        self.preview_slider = ttk.Scale(timeline, from_=0, to=self.preview_duration,
+        self.timeline = tk.Frame(self, bg="#0d0f14")
+        self.timeline.pack(fill="x", padx=16, pady=(0, 8))
+        self.preview_slider = ttk.Scale(self.timeline, from_=0, to=self.preview_duration,
                                         variable=self.preview_time, orient="horizontal")
         self.preview_slider.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.preview_slider.bind("<ButtonRelease-1>", self.seek_preview)
         self.preview_slider.bind("<KeyRelease>", self.seek_preview)
-        tk.Button(timeline, text="Show frame", command=self.seek_preview,
+        tk.Button(self.timeline, text="Show frame", command=self.seek_preview,
                   bg="#262b3a", fg="white").pack(side="right")
         tk.Label(self, textvariable=self.preview_status, bg="#0d0f14", fg="#8b91a5",
                  wraplength=980, justify="left").pack(fill="x", padx=16, pady=(0, 8))
@@ -890,6 +918,7 @@ class ComparisonDiagnosticsWindow(tk.Toplevel):
     def seek_preview(self, _event=None):
         seconds = min(self.preview_duration, max(0.0, self.preview_time.get()))
         self.photos.clear()
+        self.wipe_images = [None, None]
         failures = []
         dark = False
         for index, (cap, fps, label) in enumerate(zip(
@@ -917,6 +946,9 @@ class ComparisonDiagnosticsWindow(tk.Toplevel):
             if index == 1:
                 dark = float(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).mean()) < 8
             image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            wipe_image = image.copy()
+            wipe_image.thumbnail((720, 260), Image.Resampling.LANCZOS)
+            self.wipe_images[index] = wipe_image
             image.thumbnail((460, 260))
             photo = ImageTk.PhotoImage(image, master=self)
             self.photos.append(photo)
@@ -928,6 +960,45 @@ class ComparisonDiagnosticsWindow(tk.Toplevel):
         elif dark:
             status += " This frame is very dark; move the slider to another scene."
         self.preview_status.set(status)
+        self.render_wipe()
+
+    def change_comparison_mode(self):
+        if self.comparison_mode.get() == "wipe":
+            self.preview_row.pack_forget()
+            self.wipe_panel.pack(fill="x", padx=14, pady=8, before=self.timeline)
+            self.render_wipe()
+        else:
+            self.wipe_panel.pack_forget()
+            self.preview_row.pack(fill="x", padx=14, pady=12, before=self.timeline)
+
+    def render_wipe(self, _value=None):
+        original, colorized = self.wipe_images
+        if original is None or colorized is None:
+            self.wipe_photo = None
+            self.wipe_label.configure(image="", text="Both video frames are needed for the wipe.")
+            return
+        ratio_original = original.width / original.height
+        ratio_colorized = colorized.width / colorized.height
+        if abs(ratio_original / ratio_colorized - 1) > .01:
+            self.wipe_photo = None
+            self.wipe_label.configure(image="", text="Frame shapes differ; use side-by-side comparison.")
+            return
+        colorized = colorized.resize(original.size, Image.Resampling.LANCZOS)
+        split = round(original.width * min(100, max(0, self.wipe_position.get())) / 100)
+        result = colorized.copy()
+        result.paste(original.crop((0, 0, split, original.height)), (0, 0))
+        if 0 < split < original.width:
+            ImageDraw.Draw(result).line((split, 0, split, original.height), fill="white", width=2)
+        self.wipe_photo = ImageTk.PhotoImage(result, master=self)
+        self.wipe_label.configure(image=self.wipe_photo, text="")
+
+    def move_wipe(self, event):
+        if self.wipe_photo is None:
+            return
+        width = self.wipe_photo.width()
+        left = (self.wipe_label.winfo_width() - width) / 2
+        self.wipe_position.set(min(100, max(0, 100 * (event.x - left) / width)))
+        self.render_wipe()
 
     def play_video(self, path):
         try:
@@ -3054,7 +3125,14 @@ class App(tk.Frame):
                             messagebox.showwarning(APP_NAME, error, parent=self)
                     elif error:
                         self.status_text.set("Video processing failed.")
-                        messagebox.showerror(APP_NAME, error)
+                        try:
+                            if winsound is None:
+                                self.bell()
+                            else:
+                                winsound.MessageBeep(winsound.MB_ICONHAND)
+                        except (OSError, RuntimeError, tk.TclError):
+                            pass
+                        messagebox.showerror(APP_NAME, "Video processing finished with an error.\n\n" + error)
                     else:
                         self.progress_var.set(100)
                         self.status_text.set("Complete: " + path)
